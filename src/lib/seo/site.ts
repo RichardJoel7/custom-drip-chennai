@@ -23,6 +23,14 @@ export function browserOrigin(request: Request): string {
 }
 export const SITE_NAME = "Custom Drip Chennai";
 
+/**
+ * The GST-registered business that owns the brand (the trade name on the GST certificate) and its
+ * GST number. Shown in the footer, the policy pages and the contact page so shoppers can check
+ * who they're buying from on the GST portal.
+ */
+export const BUSINESS_NAME = "House of Yaal";
+export const GSTIN = "33GQVPM9671J1ZS";
+
 export const SITE_TITLE = "Custom T-Shirt Printing in Chennai | Custom Drip Chennai";
 export const SITE_DESCRIPTION =
   "Custom T-shirt printing in Chennai — design your own tee online with any print size, upload your own artwork, or shop original graphic streetwear. Bulk and team orders, delivered across India.";

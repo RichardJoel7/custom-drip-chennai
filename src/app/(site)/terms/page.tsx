@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { PolicyPage, PolicySection } from "@/components/legal/policy-page";
+import { BUSINESS_NAME, GSTIN, SITE_NAME } from "@/lib/seo/site";
 import { STORE_EMAIL } from "@/lib/utils/contact-links";
 
 export const metadata: Metadata = {
@@ -13,11 +14,31 @@ const link = "font-semibold text-foreground underline underline-offset-4";
 
 export default function TermsPage() {
   return (
-    <PolicyPage title="TERMS & CONDITIONS" updated="30 September 2026">
+    <PolicyPage title="TERMS & CONDITIONS" updated="8 December 2026">
       <p>
-        These terms apply when you use this website or buy from Custom Drip Chennai. By placing an order you agree to
-        them.
+        {SITE_NAME} is a brand of {BUSINESS_NAME} (&ldquo;we&rdquo;, &ldquo;us&rdquo;). These terms apply when you use
+        this website or buy from us. By placing an order you agree to them.
       </p>
+
+      <PolicySection title="Who you're buying from">
+        <ul className="list-disc space-y-1 pl-5">
+          <li>
+            <span className="font-semibold text-foreground">Business:</span> {BUSINESS_NAME}, trading as {SITE_NAME}
+          </li>
+          <li>
+            <span className="font-semibold text-foreground">GSTIN:</span> {GSTIN}
+          </li>
+          <li>
+            <span className="font-semibold text-foreground">Based in:</span> Chennai, Tamil Nadu, India
+          </li>
+          <li>
+            <span className="font-semibold text-foreground">Email:</span>{" "}
+            <a href={`mailto:${STORE_EMAIL}`} className={link}>
+              {STORE_EMAIL}
+            </a>
+          </li>
+        </ul>
+      </PolicySection>
 
       <PolicySection title="Orders and prices">
         <p>
@@ -41,8 +62,8 @@ export default function TermsPage() {
         <p>
           You confirm that you own, or have permission to use, any artwork you upload, and that it doesn&apos;t break
           any law or anyone else&apos;s rights. We may refuse or cancel (with a full refund) orders with designs that
-          copy trademarks or others&apos; work, or that are offensive or unlawful. Our own designs and branding
-          belong to Custom Drip Chennai and can&apos;t be copied.
+          copy trademarks or others&apos; work, or that are offensive or unlawful. Our own designs, and the{" "}
+          {SITE_NAME} name and logo, belong to {BUSINESS_NAME} and can&apos;t be copied.
         </p>
       </PolicySection>
 

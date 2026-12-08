@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { LinkButton } from "@/components/ui/button";
 import { InstagramIcon, WhatsAppIcon } from "@/components/icons/social-icons";
+import { BUSINESS_NAME, GSTIN, SITE_NAME } from "@/lib/seo/site";
 import { whatsappUrl } from "@/lib/utils/contact-links";
 import { getSettings } from "@/services/settings";
 
@@ -44,6 +45,14 @@ export default async function ContactPage() {
       <div className="mt-10 space-y-1 text-sm text-muted-foreground">
         {settings.contact_number && <p>Call: {settings.contact_number}</p>}
         <p>Chennai, Tamil Nadu, India</p>
+      </div>
+
+      <div className="mt-8 border-t border-border pt-6 text-sm text-muted-foreground">
+        <p className="text-xs font-semibold uppercase tracking-wide text-foreground">Business details</p>
+        <p className="mt-2">
+          {SITE_NAME} is a brand of {BUSINESS_NAME}.
+        </p>
+        <p>GSTIN: {GSTIN}</p>
       </div>
     </div>
   );
