@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { ProductGrid } from "@/components/products/product-grid";
 import { Button, LinkButton } from "@/components/ui/button";
 import {
@@ -8,9 +8,11 @@ import {
   SHOP_SORTS,
   activeFilterCount,
   applyShopFilters,
-  sameName,
+  hasChoice,
   shopFacets,
   shopQueryString,
+  toggleChoice,
+  type MultiFacet,
   type ShopFilters,
   type ShopSort,
 } from "@/lib/products/shop-filters";
@@ -19,7 +21,8 @@ import { cn } from "@/lib/utils/cn";
 import { getColorSwatch } from "@/lib/utils/color-swatch";
 import type { ProductWithDetails } from "@/types";
 
-type FacetKey = "gender" | "collection" | "colour" | "size";
+type FacetId = "gender" | MultiFacet;
+type Facets = ReturnType<typeof shopFacets>;
 
 const GENDERS = [
   { value: null, label: "All" },
@@ -27,19 +30,26 @@ const GENDERS = [
   { value: "women", label: "Women" },
 ] as const;
 
+const FACET_TITLES: Record<FacetId, string> = { gender: "Gender", collection: "Collection", colour: "Colour", size: "Size" };
+
+/** In the sidebar, collections past this many fold behind "Show all". */
+const COLLECTIONS_SHOWN = 8;
+
 /**
- * The shop grid with search, filters and sort above it. Everything happens in the browser on
- * the tees the page already has; the address bar follows along, so a filtered view can be
- * shared (e.g. /shop?collection=THALA%20T-SHIRT&size=XL).
+ * The shop: filters in a sidebar on the left on desktop; on tablets and phones a Sort / Filter bar
+ * pinned to the bottom opens them as a sheet (as the big fashion stores do). Everything happens in
+ * the browser on the tees the page already has; the address bar follows along, so a filtered view
+ * can be shared (e.g. /shop?collection=THALA%20T-SHIRT&size=M&size=L).
  */
 export function ShopBrowser({ products, initial }: { products: ProductWithDetails[]; initial: ShopFilters }) {
   const [filters, setFilters] = useState(initial);
-  const [panelOpen, setPanelOpen] = useState(false);
+  const [sheet, setSheet] = useState<"filters" | "sort" | null>(null);
 
   const facets = useMemo(() => shopFacets(products), [products]);
   const results = useMemo(() => applyShopFilters(products, filters), [products, filters]);
   const filterCount = activeFilterCount(filters);
   const narrowed = filterCount > 0 || filters.q.trim() !== "";
+  const sections = facetSections(facets);
 
   // Keep the address in step (without reloading), a moment after the last keystroke.
   useEffect(() => {
@@ -63,24 +73,30 @@ export function ShopBrowser({ products, initial }: { products: ProductWithDetail
     return () => clearTimeout(timer);
   }, [filters.q]);
 
-  const set = (patch: Partial<ShopFilters>) => setFilters((f) => ({ ...f, ...patch }));
-  const closePanel = useCallback(() => setPanelOpen(false), []);
-  const clearAll = () => setFilters({ ...NO_FILTERS, sort: filters.sort });
+  const set = useCallback((patch: Partial<ShopFilters>) => setFilters((f) => ({ ...f, ...patch })), []);
+  const closeSheet = useCallback(() => setSheet(null), []);
+  const clearAll = () => setFilters((f) => ({ ...NO_FILTERS, q: f.q, sort: f.sort }));
+  const clearEverything = () => setFilters((f) => ({ ...NO_FILTERS, sort: f.sort }));
 
-  const heading = filters.collection
-    ? filters.collection.replace(/\s+/g, " ").toUpperCase()
-    : filters.gender
-      ? filters.gender === "men"
-        ? "MEN'S"
-        : "WOMEN'S"
-      : "SHOP";
+  const heading =
+    filters.collection.length === 1
+      ? filters.collection[0].replace(/\s+/g, " ").toUpperCase()
+      : filters.gender
+        ? filters.gender === "men"
+          ? "MEN'S"
+          : "WOMEN'S"
+        : "SHOP";
 
-  const chips: { key: FacetKey; label: string }[] = [
-    filters.gender && { key: "gender" as const, label: filters.gender === "men" ? "Men" : "Women" },
-    filters.collection && { key: "collection" as const, label: filters.collection },
-    filters.colour && { key: "colour" as const, label: filters.colour },
-    filters.size && { key: "size" as const, label: `Size ${filters.size}` },
-  ].filter((chip): chip is { key: FacetKey; label: string } => !!chip);
+  const chips: { label: string; remove: () => void }[] = [
+    ...(filters.gender ? [{ label: filters.gender === "men" ? "Men" : "Women", remove: () => set({ gender: null }) }] : []),
+    ...(["collection", "colour", "size"] as const).flatMap((facet) =>
+      filters[facet].map((value) => ({
+        label: facet === "size" ? `Size ${value}` : value,
+        remove: () => setFilters((f) => ({ ...f, [facet]: toggleChoice(f[facet], value) })),
+      }))
+    ),
+  ];
+  const sortLabel = (SHOP_SORTS.find((s) => s.value === filters.sort) ?? SHOP_SORTS[0]).label;
 
   return (
     <>
@@ -89,128 +105,479 @@ export function ShopBrowser({ products, initial }: { products: ProductWithDetail
         {narrowed ? `${results.length} of ${products.length} tees` : `${products.length} tees in stock`}
       </p>
 
-      {/* Pinned under the header while the grid scrolls: the same frosted glass as the header pill. */}
-      <div className="glass sticky top-[84px] z-30 -mx-1 mt-5 rounded-[1.75rem] p-2 text-white shadow-lg shadow-black/10 sm:top-[92px] sm:mx-0 md:rounded-full min-[1200px]:-mx-6">
-        <div className="flex flex-wrap gap-2 md:flex-nowrap">
-          <div className="relative w-full md:w-auto md:flex-1">
-            <SearchIcon className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-white/80" />
-            <input
-              type="search"
-              value={filters.q}
-              onChange={(e) => set({ q: e.target.value })}
-              placeholder="Search tees, collections, colours…"
-              aria-label="Search tees"
-              enterKeyHint="search"
-              autoComplete="off"
-              // 16px on phones, or iOS zooms the page in when the box is tapped
-              className="h-11 w-full rounded-full border border-white/25 bg-white/15 pl-11 pr-11 text-base text-white outline-none transition-colors placeholder:text-white/75 focus:border-white/70 focus:bg-white/20 sm:text-sm [&::-webkit-search-cancel-button]:hidden"
-            />
-            {filters.q && (
-              <button
-                type="button"
-                aria-label="Clear search"
-                onClick={() => set({ q: "" })}
-                className="absolute right-1.5 top-1/2 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-full text-white/80 hover:bg-white/15 hover:text-white"
-              >
-                <CloseIcon />
-              </button>
-            )}
+      <div className="mt-6 lg:grid lg:grid-cols-[15rem_minmax(0,1fr)] lg:gap-10 xl:gap-12">
+        {/* DESKTOP: the filters down the left, staying in view while the tees scroll */}
+        <aside className="hidden lg:block" aria-label="Filters">
+          <div className="no-scrollbar sticky top-28 max-h-[calc(100dvh-8.5rem)] overflow-y-auto overscroll-contain pb-6">
+            <div className="flex items-baseline justify-between border-b border-foreground! pb-3">
+              <h2 className="font-display text-xl tracking-wide">FILTERS</h2>
+              {filterCount > 0 && (
+                <button type="button" onClick={clearAll} className="text-xs font-semibold uppercase tracking-wide underline underline-offset-4 hover:opacity-70">
+                  Clear all
+                </button>
+              )}
+            </div>
+            {sections.map((facet) => (
+              <SidebarGroup key={facet} title={FACET_TITLES[facet]} picked={pickedCount(filters, facet)}>
+                <FacetOptions facet={facet} products={products} facets={facets} filters={filters} onChange={set} compact />
+              </SidebarGroup>
+            ))}
+          </div>
+        </aside>
+
+        <div className="min-w-0">
+          {/* search everywhere; sort sits beside it on desktop (the bottom bar has it below) */}
+          <div className="flex items-center gap-3">
+            <SearchBox value={filters.q} onChange={(q) => set({ q })} />
+            <div className="hidden lg:block">
+              <SortMenu value={filters.sort} onChange={(sort) => set({ sort })} />
+            </div>
           </div>
 
-          {facets.hasGender && (
-            <div className="hidden h-11 flex-none rounded-full border border-white/25 bg-white/10 p-1 md:flex" role="group" aria-label="Men or women">
-              {GENDERS.map((g) => (
+          {chips.length > 0 && (
+            <div className="mt-3 flex flex-wrap items-center gap-2">
+              {chips.map((chip) => (
                 <button
-                  key={g.label}
+                  key={chip.label}
                   type="button"
-                  aria-pressed={filters.gender === g.value}
-                  onClick={() => set({ gender: g.value })}
-                  className={cn(
-                    "rounded-full px-4 text-xs font-semibold uppercase tracking-wide transition-colors",
-                    filters.gender === g.value ? "bg-white text-foreground" : "text-white/80 hover:text-white"
-                  )}
+                  onClick={chip.remove}
+                  aria-label={`Remove ${chip.label}`}
+                  className="flex h-8 items-center gap-1.5 rounded-full border border-border bg-muted pl-3 pr-2 text-xs font-semibold transition-colors hover:border-foreground!"
                 >
-                  {g.label}
+                  {chip.label}
+                  <CloseIcon size={12} />
                 </button>
               ))}
+              <button type="button" onClick={clearAll} className="px-1 text-xs font-semibold uppercase tracking-wide underline underline-offset-4 hover:opacity-70">
+                Clear all
+              </button>
             </div>
           )}
 
-          {/* Filters and Sort: half the row each on phones. */}
-          <div className="flex min-w-0 flex-1 basis-0 md:flex-none md:basis-auto">
-            <button
-              type="button"
-              onClick={() => setPanelOpen(true)}
-              aria-haspopup="dialog"
-              className={cn(
-                "flex h-11 w-full items-center justify-center gap-1.5 rounded-full border px-3 text-xs font-semibold uppercase tracking-wide transition-colors md:gap-2 md:px-5",
-                filterCount > 0 ? "border-white bg-white text-foreground" : "border-white/25 bg-white/10 hover:bg-white/20"
-              )}
-            >
-              <FilterIcon />
-              Filters{filterCount > 0 && ` (${filterCount})`}
-            </button>
+          <div className="mt-5">
+            {results.length > 0 || products.length === 0 ? (
+              <ProductGrid products={results} className="lg:grid-cols-3" />
+            ) : (
+              <div className="mx-auto max-w-md py-14 text-center">
+                <p className="font-display text-2xl tracking-wide">NO TEES MATCH</p>
+                <p className="mt-2 text-sm text-muted-foreground">
+                  {filters.q.trim() ? <>Nothing for &ldquo;{filters.q.trim()}&rdquo;{filterCount > 0 && " with these filters"}.</> : "Nothing with these filters."}{" "}
+                  Try another word, or design exactly what you want.
+                </p>
+                <div className="mt-6 flex flex-col items-center justify-center gap-3 sm:flex-row">
+                  <Button variant="outline" onClick={clearEverything}>
+                    Clear search &amp; filters
+                  </Button>
+                  <LinkButton href="/customize">Design your own →</LinkButton>
+                </div>
+              </div>
+            )}
           </div>
-
-          <SortMenu value={filters.sort} onChange={(sort) => set({ sort })} />
         </div>
-
-        {chips.length > 0 && (
-          <div className="mt-2 flex flex-wrap items-center gap-2 px-1 pb-0.5">
-            {chips.map((chip) => (
-              <button
-                key={chip.key}
-                type="button"
-                onClick={() => set({ [chip.key]: null } as Partial<ShopFilters>)}
-                aria-label={`Remove ${chip.label}`}
-                className="flex h-8 items-center gap-1.5 rounded-full border border-white/25 bg-white/15 pl-3 pr-2 text-xs font-semibold hover:bg-white/25"
-              >
-                {chip.label}
-                <CloseIcon size={12} />
-              </button>
-            ))}
-            <button type="button" onClick={clearAll} className="px-1 text-xs font-semibold uppercase tracking-wide underline underline-offset-4">
-              Clear all
-            </button>
-          </div>
-        )}
       </div>
 
-      <div className="mt-4">
-        {results.length > 0 || products.length === 0 ? (
-          <ProductGrid products={results} />
-        ) : (
-          <div className="mx-auto max-w-md py-14 text-center">
-            <p className="font-display text-2xl tracking-wide">NO TEES MATCH</p>
-            <p className="mt-2 text-sm text-muted-foreground">
-              {filters.q.trim() ? <>Nothing for &ldquo;{filters.q.trim()}&rdquo;{filterCount > 0 && " with these filters"}.</> : "Nothing with these filters."}{" "}
-              Try another word, or design exactly what you want.
-            </p>
-            <div className="mt-6 flex flex-col items-center justify-center gap-3 sm:flex-row">
-              <Button variant="outline" onClick={clearAll}>
-                Clear search &amp; filters
-              </Button>
-              <LinkButton href="/customize">Design your own →</LinkButton>
-            </div>
-          </div>
-        )}
+      {/* TABLETS AND PHONES: Sort / Filter held at the bottom of the screen, in thumb's reach, while
+          the tees scroll by; after the last tee it settles in place, so it never covers the footer
+          and is still there when a filter leaves only a few tees */}
+      <div
+        data-shop-bar
+        className="sticky bottom-0 z-30 -mx-4 mt-8 border-t border-border bg-background/95 pb-[env(safe-area-inset-bottom)] shadow-[0_-8px_24px_-12px_rgb(0_0_0/0.25)] backdrop-blur sm:-mx-6 lg:hidden"
+      >
+        <div className="mx-auto grid max-w-3xl grid-cols-2 divide-x divide-border">
+          <button type="button" onClick={() => setSheet("sort")} aria-haspopup="dialog" className="flex h-14 flex-col items-center justify-center gap-0.5">
+            <span className="flex items-center gap-2 text-xs font-bold uppercase tracking-[0.14em]">
+              <SortIcon />
+              Sort
+            </span>
+            <span className="text-[11px] text-muted-foreground">{sortLabel}</span>
+          </button>
+          <button type="button" onClick={() => setSheet("filters")} aria-haspopup="dialog" className="flex h-14 flex-col items-center justify-center gap-0.5">
+            <span className="flex items-center gap-2 text-xs font-bold uppercase tracking-[0.14em]">
+              <FilterIcon />
+              Filter
+              {filterCount > 0 && (
+                <span className="flex h-5 min-w-5 items-center justify-center rounded-full bg-accent px-1.5 text-[11px] text-accent-foreground">{filterCount}</span>
+              )}
+            </span>
+            <span className="text-[11px] text-muted-foreground">{filterCount > 0 ? `${results.length} tees` : "All tees"}</span>
+          </button>
+        </div>
       </div>
 
-      {panelOpen && (
-        <FilterPanel
+      {sheet === "filters" && (
+        <FilterSheet
+          sections={sections}
           products={products}
           facets={facets}
           filters={filters}
+          resultCount={results.length}
           onChange={set}
           onClear={clearAll}
-          onClose={closePanel}
+          onClose={closeSheet}
         />
       )}
+      {sheet === "sort" && <SortSheet value={filters.sort} onChange={(sort) => set({ sort })} onClose={closeSheet} />}
     </>
   );
 }
 
-/** Sort, as a dark dropdown like the header's menus (not the browser's plain list). */
+/** The filter groups this stock has something in, in order. */
+function facetSections(facets: Facets): FacetId[] {
+  return [
+    facets.hasGender && ("gender" as const),
+    facets.collections.length > 0 && ("collection" as const),
+    facets.colours.length > 0 && ("colour" as const),
+    facets.sizes.length > 0 && ("size" as const),
+  ].filter((f): f is FacetId => !!f);
+}
+
+const pickedCount = (filters: ShopFilters, facet: FacetId) => (facet === "gender" ? (filters.gender ? 1 : 0) : filters[facet].length);
+
+function SearchBox({ value, onChange }: { value: string; onChange: (q: string) => void }) {
+  return (
+    <div className="relative min-w-0 flex-1">
+      <SearchIcon className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-muted-foreground" />
+      <input
+        type="search"
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        placeholder="Search tees, collections, colours…"
+        aria-label="Search tees"
+        enterKeyHint="search"
+        autoComplete="off"
+        // 16px on phones, or iOS zooms the page in when the box is tapped
+        className="h-11 w-full rounded-full border border-border bg-muted pl-11 pr-11 text-base outline-none transition-colors placeholder:text-muted-foreground focus:border-foreground! focus:bg-background sm:text-sm [&::-webkit-search-cancel-button]:hidden"
+      />
+      {value && (
+        <button
+          type="button"
+          aria-label="Clear search"
+          onClick={() => onChange("")}
+          className="absolute right-1.5 top-1/2 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-full text-muted-foreground hover:bg-border hover:text-foreground"
+        >
+          <CloseIcon />
+        </button>
+      )}
+    </div>
+  );
+}
+
+/** One collapsible filter group in the desktop sidebar. */
+function SidebarGroup({ title, picked, children }: { title: string; picked: number; children: React.ReactNode }) {
+  const [open, setOpen] = useState(true);
+  return (
+    <section className="border-b border-border py-4">
+      <button type="button" aria-expanded={open} onClick={() => setOpen((o) => !o)} className="flex w-full items-center justify-between text-left">
+        <span className="flex items-center gap-2 text-xs font-bold uppercase tracking-[0.14em]">
+          {title}
+          {picked > 0 && (
+            <span className="flex h-5 min-w-5 items-center justify-center rounded-full bg-accent px-1.5 text-[11px] text-accent-foreground">{picked}</span>
+          )}
+        </span>
+        <ChevronIcon open={open} />
+      </button>
+      {open && <div className="mt-3">{children}</div>}
+    </section>
+  );
+}
+
+/**
+ * The choices for one filter, each with how many tees it would show alongside the other filters.
+ * `compact` is the sidebar's narrower column (long collection lists fold behind "Show all").
+ */
+function FacetOptions({
+  facet,
+  products,
+  facets,
+  filters,
+  onChange,
+  compact,
+}: {
+  facet: FacetId;
+  products: ProductWithDetails[];
+  facets: Facets;
+  filters: ShopFilters;
+  onChange: (patch: Partial<ShopFilters>) => void;
+  compact?: boolean;
+}) {
+  const [showAll, setShowAll] = useState(false);
+  const countWith = (patch: Partial<ShopFilters>) => applyShopFilters(products, { ...filters, ...patch }).length;
+
+  if (facet === "gender") {
+    return (
+      <div role="radiogroup" aria-label={FACET_TITLES.gender} className="space-y-0.5">
+        {GENDERS.map((g) => (
+          <OptionRow
+            key={g.label}
+            kind="radio"
+            selected={filters.gender === g.value}
+            count={countWith({ gender: g.value })}
+            onClick={() => onChange({ gender: g.value })}
+          >
+            {g.label}
+          </OptionRow>
+        ))}
+      </div>
+    );
+  }
+
+  if (facet === "size") {
+    return (
+      <div role="group" aria-label={FACET_TITLES.size} className="flex flex-wrap gap-2">
+        {facets.sizes.map((s) => {
+          const selected = hasChoice(filters.size, s);
+          const count = countWith({ size: [s] });
+          return (
+            <button
+              key={s}
+              type="button"
+              aria-pressed={selected}
+              disabled={!selected && count === 0}
+              onClick={() => onChange({ size: toggleChoice(filters.size, s) })}
+              title={`${count} tee${count === 1 ? "" : "s"}`}
+              className={cn(
+                "flex h-10 min-w-12 items-center justify-center rounded-xl border px-3 text-sm font-semibold transition-colors disabled:opacity-30",
+                selected ? "border-foreground! bg-foreground text-background" : "border-border hover:border-foreground!"
+              )}
+            >
+              {s}
+            </button>
+          );
+        })}
+      </div>
+    );
+  }
+
+  const values = facet === "collection" ? facets.collections : facets.colours;
+  const folded = compact && facet === "collection" && values.length > COLLECTIONS_SHOWN && !showAll;
+  // keep ticked choices visible even when the list is folded
+  const shown = folded ? values.filter((v, i) => i < COLLECTIONS_SHOWN || hasChoice(filters[facet], v)) : values;
+  return (
+    <div role="group" aria-label={FACET_TITLES[facet]} className="space-y-0.5">
+      {shown.map((value) => {
+        const selected = hasChoice(filters[facet], value);
+        const count = countWith({ [facet]: [value] });
+        const hex = facet === "colour" ? getColorSwatch(value) : null;
+        return (
+          <OptionRow
+            key={value}
+            kind="checkbox"
+            selected={selected}
+            count={count}
+            swatch={hex}
+            onClick={() => onChange({ [facet]: toggleChoice(filters[facet], value) })}
+          >
+            {value}
+          </OptionRow>
+        );
+      })}
+      {compact && facet === "collection" && values.length > COLLECTIONS_SHOWN && (
+        <button type="button" onClick={() => setShowAll((s) => !s)} className="mt-1 text-xs font-semibold uppercase tracking-wide underline underline-offset-4 hover:opacity-70">
+          {showAll ? "Show less" : `Show all ${values.length}`}
+        </button>
+      )}
+    </div>
+  );
+}
+
+function OptionRow({
+  kind,
+  selected,
+  count,
+  swatch,
+  onClick,
+  children,
+}: {
+  kind: "checkbox" | "radio";
+  selected: boolean;
+  count: number;
+  swatch?: string | null;
+  onClick: () => void;
+  children: React.ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      role={kind}
+      aria-checked={selected}
+      disabled={!selected && count === 0}
+      onClick={onClick}
+      className="group flex min-h-10 w-full items-center gap-3 rounded-lg py-1.5 text-left text-sm transition-opacity disabled:opacity-35"
+    >
+      <span
+        className={cn(
+          "flex h-[18px] w-[18px] flex-none items-center justify-center border transition-colors",
+          kind === "radio" ? "rounded-full" : "rounded-[5px]",
+          selected ? "border-foreground! bg-foreground text-background" : "border-foreground/35! group-enabled:group-hover:border-foreground!"
+        )}
+      >
+        {selected && (kind === "radio" ? <span className="h-1.5 w-1.5 rounded-full bg-background" /> : <CheckIcon size={12} />)}
+      </span>
+      {swatch && <span className="h-4 w-4 flex-none rounded-full border border-black/25!" style={{ backgroundColor: swatch }} />}
+      <span className={cn("min-w-0 flex-1 truncate", selected && "font-semibold")}>{children}</span>
+      <span className="flex-none text-xs text-muted-foreground">{count}</span>
+    </button>
+  );
+}
+
+/** Locks the page behind a sheet, closes it with Esc and hands focus back after. */
+function useSheet(onClose: () => void, focusRef: RefObject<HTMLElement | null>) {
+  useEffect(() => {
+    const previousOverflow = document.body.style.overflow;
+    const previousFocus = document.activeElement as HTMLElement | null;
+    document.body.style.overflow = "hidden";
+    focusRef.current?.focus();
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.key === "Escape") onClose();
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.body.style.overflow = previousOverflow;
+      window.removeEventListener("keydown", onKeyDown);
+      previousFocus?.focus();
+    };
+  }, [onClose, focusRef]);
+}
+
+/**
+ * Tablets and phones: the filters full screen on a phone, a panel from the left on a tablet —
+ * the groups down the left, the chosen group's choices on the right. They apply as they're tapped.
+ */
+function FilterSheet({
+  sections,
+  products,
+  facets,
+  filters,
+  resultCount,
+  onChange,
+  onClear,
+  onClose,
+}: {
+  sections: FacetId[];
+  products: ProductWithDetails[];
+  facets: Facets;
+  filters: ShopFilters;
+  resultCount: number;
+  onChange: (patch: Partial<ShopFilters>) => void;
+  onClear: () => void;
+  onClose: () => void;
+}) {
+  const closeRef = useRef<HTMLButtonElement>(null);
+  const [active, setActive] = useState<FacetId>(sections[0] ?? "size");
+  const filterCount = activeFilterCount(filters);
+  useSheet(onClose, closeRef);
+
+  return (
+    <div className="fixed inset-0 z-50 flex" role="dialog" aria-modal="true" aria-labelledby="shop-filters-title">
+      <button type="button" aria-label="Close filters" tabIndex={-1} className="absolute inset-0 hidden cursor-default bg-black/50 backdrop-blur-sm md:block" onClick={onClose} />
+
+      <div className="relative flex h-full w-full flex-col bg-background md:w-[30rem] md:max-w-[90vw] md:rounded-r-3xl md:shadow-2xl">
+        <div className="flex items-center justify-between border-b border-border px-5 py-4">
+          <h2 id="shop-filters-title" className="font-display text-2xl tracking-wide">
+            FILTERS
+          </h2>
+          <button
+            ref={closeRef}
+            type="button"
+            onClick={onClose}
+            aria-label="Close"
+            className="flex h-10 w-10 items-center justify-center rounded-full border border-border hover:border-foreground!"
+          >
+            <CloseIcon />
+          </button>
+        </div>
+
+        <div className="flex min-h-0 flex-1">
+          <div role="tablist" aria-orientation="vertical" aria-label="Filter by" className="w-36 flex-none overflow-y-auto bg-muted">
+            {sections.map((facet) => {
+              const picked = pickedCount(filters, facet);
+              return (
+                <button
+                  key={facet}
+                  type="button"
+                  role="tab"
+                  id={`shop-tab-${facet}`}
+                  aria-selected={active === facet}
+                  aria-controls="shop-filter-pane"
+                  onClick={() => setActive(facet)}
+                  className={cn(
+                    "flex w-full items-center justify-between gap-2 border-l-4 px-4 py-4 text-left text-sm font-semibold transition-colors",
+                    active === facet ? "border-foreground! bg-background" : "border-transparent! text-foreground/70"
+                  )}
+                >
+                  {FACET_TITLES[facet]}
+                  {picked > 0 && (
+                    <span className="flex h-5 min-w-5 items-center justify-center rounded-full bg-accent px-1.5 text-[11px] text-accent-foreground">{picked}</span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+          <div id="shop-filter-pane" role="tabpanel" aria-labelledby={`shop-tab-${active}`} className="min-w-0 flex-1 overflow-y-auto overscroll-contain px-5 py-4">
+            <FacetOptions facet={active} products={products} facets={facets} filters={filters} onChange={onChange} />
+          </div>
+        </div>
+
+        <div className="grid grid-cols-2 gap-3 border-t border-border px-5 pb-[max(1rem,env(safe-area-inset-bottom))] pt-4">
+          <Button variant="outline" onClick={onClear} disabled={filterCount === 0}>
+            Clear all
+          </Button>
+          <Button onClick={onClose}>
+            Show {resultCount} tee{resultCount === 1 ? "" : "s"}
+          </Button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** Tablets and phones: the sort choices in a sheet from the bottom. */
+function SortSheet({ value, onChange, onClose }: { value: ShopSort; onChange: (sort: ShopSort) => void; onClose: () => void }) {
+  const listRef = useRef<HTMLDivElement>(null);
+  useSheet(onClose, listRef);
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-end justify-center" role="dialog" aria-modal="true" aria-labelledby="shop-sort-title">
+      <button type="button" aria-label="Close sort" tabIndex={-1} className="absolute inset-0 cursor-default bg-black/50 backdrop-blur-sm" onClick={onClose} />
+      <div className="relative w-full max-w-lg rounded-t-3xl bg-background px-2 pb-[max(1rem,env(safe-area-inset-bottom))] pt-2 shadow-2xl">
+        <div className="mx-auto mb-1 mt-1 h-1 w-10 rounded-full bg-border" aria-hidden="true" />
+        <h2 id="shop-sort-title" className="px-4 pb-1 pt-3 text-xs font-bold uppercase tracking-[0.14em] text-muted-foreground">
+          Sort by
+        </h2>
+        <div ref={listRef} tabIndex={-1} role="radiogroup" aria-labelledby="shop-sort-title" className="outline-none">
+          {SHOP_SORTS.map((s) => {
+            const selected = s.value === value;
+            return (
+              <button
+                key={s.value}
+                type="button"
+                role="radio"
+                aria-checked={selected}
+                onClick={() => {
+                  onChange(s.value);
+                  onClose();
+                }}
+                className={cn("flex w-full items-center justify-between rounded-xl px-4 py-3.5 text-left text-sm hover:bg-muted", selected && "font-bold")}
+              >
+                {s.label}
+                <span
+                  className={cn(
+                    "flex h-5 w-5 items-center justify-center rounded-full border",
+                    selected ? "border-foreground! bg-foreground" : "border-foreground/35!"
+                  )}
+                >
+                  {selected && <span className="h-2 w-2 rounded-full bg-background" />}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** Desktop sort: a dark dropdown like the header's menus. */
 function SortMenu({ value, onChange }: { value: ShopSort; onChange: (sort: ShopSort) => void }) {
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
@@ -247,7 +614,7 @@ function SortMenu({ value, onChange }: { value: ShopSort; onChange: (sort: ShopS
   }
 
   return (
-    <div ref={rootRef} className="relative min-w-0 flex-1 basis-0 md:flex-none md:basis-auto">
+    <div ref={rootRef} className="relative">
       <button
         type="button"
         aria-haspopup="listbox"
@@ -255,16 +622,13 @@ function SortMenu({ value, onChange }: { value: ShopSort; onChange: (sort: ShopS
         aria-label={`Sort tees: ${current.label}`}
         onClick={() => setOpen((o) => !o)}
         className={cn(
-          "flex h-11 w-full items-center justify-center gap-1.5 rounded-full border px-3 text-xs font-semibold uppercase tracking-wide transition-colors md:gap-2 md:px-5",
-          open ? "border-white/70 bg-white/25" : "border-white/25 bg-white/10 hover:bg-white/20"
+          "flex h-11 items-center gap-2 whitespace-nowrap rounded-full border bg-background px-5 text-xs font-semibold uppercase tracking-wide transition-colors",
+          open ? "border-foreground!" : "border-border hover:border-foreground!"
         )}
       >
         <SortIcon />
-        <span className="truncate">
-          <span className="text-white/75 max-[380px]:hidden">Sort: </span>
-          <span className="md:hidden">{current.short}</span>
-          <span className="max-md:hidden">{current.label}</span>
-        </span>
+        <span className="text-muted-foreground">Sort:</span>
+        {current.label}
         <ChevronIcon open={open} />
       </button>
 
@@ -304,187 +668,6 @@ function SortMenu({ value, onChange }: { value: ShopSort; onChange: (sort: ShopS
   );
 }
 
-/** Bottom sheet on phones, a panel from the right on bigger screens. Filters apply as they're tapped. */
-function FilterPanel({
-  products,
-  facets,
-  filters,
-  onChange,
-  onClear,
-  onClose,
-}: {
-  products: ProductWithDetails[];
-  facets: ReturnType<typeof shopFacets>;
-  filters: ShopFilters;
-  onChange: (patch: Partial<ShopFilters>) => void;
-  onClear: () => void;
-  onClose: () => void;
-}) {
-  const closeRef = useRef<HTMLButtonElement>(null);
-  const resultCount = applyShopFilters(products, filters).length;
-  // How many tees an option would show, with the other filters as they are.
-  const countWith = (patch: Partial<ShopFilters>) => applyShopFilters(products, { ...filters, ...patch }).length;
-
-  useEffect(() => {
-    const previousOverflow = document.body.style.overflow;
-    const previousFocus = document.activeElement as HTMLElement | null;
-    document.body.style.overflow = "hidden";
-    closeRef.current?.focus();
-    function onKeyDown(event: KeyboardEvent) {
-      if (event.key === "Escape") onClose();
-    }
-    window.addEventListener("keydown", onKeyDown);
-    return () => {
-      document.body.style.overflow = previousOverflow;
-      window.removeEventListener("keydown", onKeyDown);
-      previousFocus?.focus();
-    };
-  }, [onClose]);
-
-  return (
-    <div className="fixed inset-0 z-50 flex items-end md:items-stretch md:justify-end" role="dialog" aria-modal="true" aria-labelledby="shop-filters-title">
-      <button type="button" aria-label="Close filters" className="absolute inset-0 cursor-default bg-black/50 backdrop-blur-sm" onClick={onClose} />
-
-      <div className="glass-menu relative flex max-h-[85dvh] w-full flex-col rounded-t-3xl text-white md:max-h-none md:w-[24rem] md:rounded-none md:rounded-l-3xl">
-        <div className="flex items-center justify-between border-b border-white/10 px-5 py-4">
-          <h2 id="shop-filters-title" className="font-display text-2xl tracking-wide">
-            FILTERS
-          </h2>
-          <button
-            ref={closeRef}
-            type="button"
-            onClick={onClose}
-            aria-label="Close"
-            className="flex h-10 w-10 items-center justify-center rounded-full border border-white/20 hover:border-white/60"
-          >
-            <CloseIcon />
-          </button>
-        </div>
-
-        <div className="flex-1 space-y-6 overflow-y-auto overscroll-contain px-5 py-5">
-          {facets.hasGender && (
-            <FacetGroup title="Men or women">
-              {GENDERS.map((g) => (
-                <Chip key={g.label} selected={filters.gender === g.value} onClick={() => onChange({ gender: g.value })}>
-                  {g.label}
-                </Chip>
-              ))}
-            </FacetGroup>
-          )}
-
-          {facets.collections.length > 0 && (
-            <FacetGroup title="Collection">
-              {facets.collections.map((c) => {
-                const selected = !!filters.collection && sameName(filters.collection, c);
-                const count = countWith({ collection: c });
-                return (
-                  <Chip
-                    key={c}
-                    selected={selected}
-                    disabled={!selected && count === 0}
-                    onClick={() => onChange({ collection: selected ? null : c })}
-                  >
-                    {c} <span className="opacity-60">({count})</span>
-                  </Chip>
-                );
-              })}
-            </FacetGroup>
-          )}
-
-          {facets.colours.length > 0 && (
-            <FacetGroup title="Colour">
-              {facets.colours.map((c) => {
-                const selected = !!filters.colour && sameName(filters.colour, c);
-                const count = countWith({ colour: c });
-                const hex = getColorSwatch(c);
-                return (
-                  <Chip
-                    key={c}
-                    selected={selected}
-                    disabled={!selected && count === 0}
-                    onClick={() => onChange({ colour: selected ? null : c })}
-                  >
-                    {hex && <span className="h-3.5 w-3.5 rounded-full border border-white/40" style={{ backgroundColor: hex }} />}
-                    {c} <span className="opacity-60">({count})</span>
-                  </Chip>
-                );
-              })}
-            </FacetGroup>
-          )}
-
-          {facets.sizes.length > 0 && (
-            <FacetGroup title="Size in stock">
-              {facets.sizes.map((s) => {
-                const selected = !!filters.size && sameName(filters.size, s);
-                const count = countWith({ size: s });
-                return (
-                  <Chip
-                    key={s}
-                    selected={selected}
-                    disabled={!selected && count === 0}
-                    onClick={() => onChange({ size: selected ? null : s })}
-                    className="min-w-12 justify-center"
-                  >
-                    {s}
-                  </Chip>
-                );
-              })}
-            </FacetGroup>
-          )}
-        </div>
-
-        <div className="flex items-center gap-3 border-t border-white/10 px-5 pb-[max(1rem,env(safe-area-inset-bottom))] pt-4">
-          <button type="button" onClick={onClear} className="px-2 text-xs font-semibold uppercase tracking-wide underline underline-offset-4">
-            Clear all
-          </button>
-          <Button variant="secondary" className="flex-1" onClick={onClose}>
-            Show {resultCount} tee{resultCount === 1 ? "" : "s"}
-          </Button>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-function FacetGroup({ title, children }: { title: string; children: React.ReactNode }) {
-  return (
-    <fieldset>
-      <legend className="mb-2.5 text-xs font-semibold uppercase tracking-wide text-white/60">{title}</legend>
-      <div className="flex flex-wrap gap-2">{children}</div>
-    </fieldset>
-  );
-}
-
-function Chip({
-  selected,
-  disabled,
-  onClick,
-  className,
-  children,
-}: {
-  selected: boolean;
-  disabled?: boolean;
-  onClick: () => void;
-  className?: string;
-  children: React.ReactNode;
-}) {
-  return (
-    <button
-      type="button"
-      aria-pressed={selected}
-      disabled={disabled}
-      onClick={onClick}
-      className={cn(
-        "flex h-10 items-center gap-2 rounded-full border px-4 text-sm font-semibold transition-colors disabled:opacity-30",
-        selected ? "border-white bg-white text-foreground" : "border-white/20 bg-white/5 hover:border-white/50",
-        className
-      )}
-    >
-      {children}
-    </button>
-  );
-}
-
 function SearchIcon({ className }: { className?: string }) {
   return (
     <svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true" className={className}>
@@ -518,9 +701,9 @@ function ChevronIcon({ open }: { open: boolean }) {
   );
 }
 
-function CheckIcon() {
+function CheckIcon({ size = 16 }: { size?: number }) {
   return (
-    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true" className="flex-none">
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true" className="flex-none">
       <path d="M5 12.5l4.5 4.5L19 7" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" />
     </svg>
   );
