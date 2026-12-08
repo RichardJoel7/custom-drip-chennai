@@ -1,7 +1,9 @@
 import { ProductCard } from "@/components/products/product-card";
+import { cn } from "@/lib/utils/cn";
 import type { ProductWithDetails } from "@/types";
 
-export function ProductGrid({ products }: { products: ProductWithDetails[] }) {
+/** `className` adjusts the columns, e.g. three beside the shop's filter sidebar. */
+export function ProductGrid({ products, className }: { products: ProductWithDetails[]; className?: string }) {
   if (products.length === 0) {
     return (
       <div className="py-16 text-center text-muted-foreground">
@@ -11,7 +13,7 @@ export function ProductGrid({ products }: { products: ProductWithDetails[] }) {
   }
 
   return (
-    <div className="grid grid-cols-2 gap-x-4 gap-y-8 sm:grid-cols-3 lg:grid-cols-4">
+    <div className={cn("grid grid-cols-2 gap-x-4 gap-y-8 sm:grid-cols-3 lg:grid-cols-4", className)}>
       {products.map((product) => (
         <ProductCard key={product.id} product={product} />
       ))}

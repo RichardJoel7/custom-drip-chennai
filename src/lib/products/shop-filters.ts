@@ -16,13 +16,17 @@ export const SHOP_SORTS: { value: ShopSort; label: string; short: string }[] = [
 export interface ShopFilters {
   q: string;
   gender: "men" | "women" | null;
-  collection: string | null;
-  colour: string | null;
-  size: string | null;
+  /** Any of these (empty = all). */
+  collection: string[];
+  colour: string[];
+  size: string[];
   sort: ShopSort;
 }
 
-export const NO_FILTERS: ShopFilters = { q: "", gender: null, collection: null, colour: null, size: null, sort: "featured" };
+/** The filters that take several choices at once. */
+export type MultiFacet = "collection" | "colour" | "size";
+
+export const NO_FILTERS: ShopFilters = { q: "", gender: null, collection: [], colour: [], size: [], sort: "featured" };
 
 /** Collections are typed by hand in the admin, so "SUPER  ⭐️" and "super ⭐️" are the same one. */
 export const sameName = (a: string, b: string) =>
@@ -30,21 +34,25 @@ export const sameName = (a: string, b: string) =>
 
 const tidy = (name: string) => name.replace(/\s+/g, " ").trim();
 
-/** The filters in a shop address, e.g. /shop?gender=men&collection=THALA&size=XL&q=rajini&sort=price-asc. */
+/**
+ * The filters in a shop address, e.g. /shop?gender=men&collection=THALA&size=M&size=L&q=rajini&sort=price-asc
+ * (a filter with several choices repeats its name).
+ */
 export function filtersFromParams(params: Record<string, string | string[] | undefined>): ShopFilters {
-  const one = (key: string) => {
+  const all = (key: string) => {
     const value = params[key];
-    const text = (Array.isArray(value) ? value[0] : value)?.trim();
-    return text ? text.slice(0, 80) : null;
+    const list = (Array.isArray(value) ? value : value ? [value] : []).map((v) => v.trim().slice(0, 80)).filter(Boolean);
+    return list.filter((v, i) => list.findIndex((w) => sameName(v, w)) === i).slice(0, 12);
   };
+  const one = (key: string) => all(key)[0] ?? null;
   const gender = one("gender");
   const sort = one("sort");
   return {
     q: one("q") ?? "",
     gender: gender === "men" || gender === "women" ? gender : null,
-    collection: one("collection"),
-    colour: one("colour"),
-    size: one("size"),
+    collection: all("collection"),
+    colour: all("colour"),
+    size: all("size"),
     sort: SHOP_SORTS.some((s) => s.value === sort) ? (sort as ShopSort) : "featured",
   };
 }
@@ -53,18 +61,26 @@ export function filtersFromParams(params: Record<string, string | string[] | und
 export function shopQueryString(filters: ShopFilters) {
   const params = new URLSearchParams();
   if (filters.gender) params.set("gender", filters.gender);
-  if (filters.collection) params.set("collection", filters.collection);
-  if (filters.colour) params.set("colour", filters.colour);
-  if (filters.size) params.set("size", filters.size);
+  for (const c of filters.collection) params.append("collection", c);
+  for (const c of filters.colour) params.append("colour", c);
+  for (const s of filters.size) params.append("size", s);
   if (filters.q.trim()) params.set("q", filters.q.trim());
   if (filters.sort !== "featured") params.set("sort", filters.sort);
   const query = params.toString();
   return query ? `?${query}` : "";
 }
 
+/** How many choices are ticked across the filters (search and sort aside). */
 export function activeFilterCount(filters: ShopFilters) {
-  return [filters.gender, filters.collection, filters.colour, filters.size].filter(Boolean).length;
+  return (filters.gender ? 1 : 0) + filters.collection.length + filters.colour.length + filters.size.length;
 }
+
+/** Ticks or unticks one choice of a filter. */
+export function toggleChoice(list: string[], value: string) {
+  return list.some((v) => sameName(v, value)) ? list.filter((v) => !sameName(v, value)) : [...list, value];
+}
+
+export const hasChoice = (list: string[], value: string) => list.some((v) => sameName(v, value));
 
 /** What the filter panel offers: only collections, colours and sizes some live tee actually has. */
 export function shopFacets(products: ProductWithDetails[]) {
@@ -96,14 +112,14 @@ export function applyShopFilters(products: ProductWithDetails[], filters: ShopFi
   const terms = searchTerms(filters.q);
   const matched = products.filter((product) => {
     if (filters.gender && product.gender !== filters.gender) return false;
-    if (filters.collection && !(product.collections ?? []).some((c) => sameName(c, filters.collection!))) return false;
-    if (filters.colour || filters.size) {
-      // in stock in that colour and size, together when both are picked
+    if (filters.collection.length > 0 && !(product.collections ?? []).some((c) => hasChoice(filters.collection, c))) return false;
+    if (filters.colour.length > 0 || filters.size.length > 0) {
+      // in stock in one of those colours and sizes, together when both are picked
       const fits = product.product_variants.some(
         (v) =>
           v.stock_quantity > 0 &&
-          (!filters.colour || sameName(v.color, filters.colour)) &&
-          (!filters.size || sameName(v.size, filters.size))
+          (filters.colour.length === 0 || hasChoice(filters.colour, v.color)) &&
+          (filters.size.length === 0 || hasChoice(filters.size, v.size))
       );
       if (!fits) return false;
     }
