@@ -2,6 +2,7 @@ import Image from "next/image";
 import Link from "next/link";
 import { InstagramIcon, WhatsAppIcon } from "@/components/icons/social-icons";
 import { DeveloperCredit } from "@/components/layout/developer-credit";
+import { BUSINESS_NAME, GSTIN, SITE_NAME } from "@/lib/seo/site";
 import { telUrl, whatsappUrl } from "@/lib/utils/contact-links";
 import type { Settings } from "@/types";
 
@@ -97,7 +98,17 @@ export function SiteFooter({ settings }: { settings: Settings }) {
         </div>
 
         <div className="mt-10 flex flex-col items-center gap-4 border-t border-background/20 pt-6 text-xs text-background/60 sm:flex-row sm:justify-between">
-          <p>© {new Date().getFullYear()} Custom Drip Chennai. All rights reserved.</p>
+          <div className="space-y-1 text-center sm:text-left">
+            <p>
+              {SITE_NAME} is a brand of {BUSINESS_NAME}.{" "}
+              <span className="whitespace-nowrap">
+                GSTIN: <span className="tracking-wide text-background/85">{GSTIN}</span>
+              </span>
+            </p>
+            <p>
+              © {new Date().getFullYear()} {BUSINESS_NAME}. All rights reserved.
+            </p>
+          </div>
           <DeveloperCredit />
         </div>
       </div>

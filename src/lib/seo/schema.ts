@@ -1,4 +1,4 @@
-import { SITE_DESCRIPTION, SITE_NAME, SITE_URL, absoluteUrl } from "@/lib/seo/site";
+import { BUSINESS_NAME, GSTIN, SITE_DESCRIPTION, SITE_NAME, SITE_URL, absoluteUrl } from "@/lib/seo/site";
 import type { ProductWithDetails, Settings } from "@/types";
 
 // schema.org descriptions of the business and its pages, rendered with <JsonLd>.
@@ -18,6 +18,8 @@ export function businessSchema(settings: Settings) {
       "@type": "Organization",
       "@id": ORGANIZATION_ID,
       name: SITE_NAME,
+      legalName: BUSINESS_NAME,
+      taxID: GSTIN,
       url: SITE_URL,
       logo: absoluteUrl("/images/logo.png"),
       sameAs: sameAs(settings),

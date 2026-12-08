@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { PolicyPage, PolicySection } from "@/components/legal/policy-page";
+import { BUSINESS_NAME, GSTIN, SITE_NAME } from "@/lib/seo/site";
 import { STORE_EMAIL } from "@/lib/utils/contact-links";
 
 export const metadata: Metadata = {
@@ -11,11 +12,12 @@ export const metadata: Metadata = {
 
 export default function PrivacyPolicyPage() {
   return (
-    <PolicyPage title="PRIVACY POLICY" updated="14 October 2026">
+    <PolicyPage title="PRIVACY POLICY" updated="8 December 2026">
       <p>
-        Custom Drip Chennai (&ldquo;we&rdquo;, &ldquo;us&rdquo;) runs this website to sell T-shirts and custom-printed
-        garments. This policy explains what personal information we collect, why, and the choices you have. It is
-        written to follow India&apos;s Digital Personal Data Protection Act, 2023.
+        {BUSINESS_NAME} (GSTIN {GSTIN}), Chennai, runs this website under the brand {SITE_NAME} (&ldquo;we&rdquo;,
+        &ldquo;us&rdquo;) to sell T-shirts and custom-printed garments, and is responsible for your personal
+        information. This policy explains what we collect, why, and the choices you have. It is written to follow
+        India&apos;s Digital Personal Data Protection Act, 2023.
       </p>
 
       <PolicySection title="What we collect">
