@@ -45,8 +45,9 @@ const nextConfig: NextConfig = {
       // 127.0.0.1) used during local development.
       ...(supabasePattern ? [{ ...supabasePattern, pathname: "/storage/v1/object/public/**" as const }] : []),
       ...(filesPattern ? [filesPattern] : []),
-      // Demo/placeholder product images only — safe to remove once real products are uploaded.
-      { protocol: "https" as const, hostname: "placehold.co" },
+      // Keep this list to hosts only the shop can upload to. Never add a public image service
+      // (e.g. placehold.co, which serves SVGs with any text in them) — the image optimizer would
+      // fetch from it for anyone who asks.
     ],
   },
 };
