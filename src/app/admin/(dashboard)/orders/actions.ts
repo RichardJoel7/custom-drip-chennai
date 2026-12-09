@@ -2,14 +2,11 @@
 
 import { revalidatePath } from "next/cache";
 import { requireAdmin } from "@/lib/supabase/require-admin";
-import { sendOrderShippedEmail, sendPaymentConfirmedEmail } from "@/services/notifications";
+import { queueOrderEmails, retryFailedEmails } from "@/services/email-queue";
 import { syncOnlinePayment } from "@/services/payments";
-import type { OrderStatus } from "@/types";
+import type { OrderStatus, PaymentStatus } from "@/types";
 
 const GENERIC_ERROR = "Something went wrong. Please try again.";
-
-const NOTIFIABLE_ORDER_FIELDS =
-  "order_number, email, full_name, total, tracking_token, courier_name, courier_tracking_number";
 
 export async function updateOrderStatus(
   orderId: string,
@@ -39,16 +36,14 @@ export async function confirmPayment(orderId: string): Promise<{ error?: string 
   // already further along (e.g. an admin re-confirming after a correction).
   const nextOrderStatus = existing?.order_status === "new" ? "payment_confirmed" : existing?.order_status;
 
-  const { data: order, error } = await supabase
+  const { error } = await supabase
     .from("orders")
     .update({ payment_status: "paid", order_status: nextOrderStatus })
-    .eq("id", orderId)
-    .select(NOTIFIABLE_ORDER_FIELDS)
-    .single();
+    .eq("id", orderId);
 
   if (error) return { error: GENERIC_ERROR };
 
-  await sendPaymentConfirmedEmail(order);
+  await queueOrderEmails("payment_confirmed", [orderId]);
 
   revalidatePath("/admin/orders");
   revalidatePath(`/admin/orders/${orderId}`);
@@ -105,23 +100,120 @@ export async function updateShipment(
     .eq("id", orderId)
     .maybeSingle();
 
-  const { data: order, error } = await supabase
+  const { error } = await supabase
     .from("orders")
     .update(
       noLabelColumns
         ? shipment // 0017_shipping_labels.sql not run yet: no ship date or weight to keep
         : { ...shipment, shipped_at: existing?.shipped_at ?? new Date().toISOString(), package_weight_g: packageWeightG }
     )
-    .eq("id", orderId)
-    .select(NOTIFIABLE_ORDER_FIELDS)
-    .single();
+    .eq("id", orderId);
 
   if (error) return { error: GENERIC_ERROR };
 
-  await sendOrderShippedEmail(order);
+  await queueOrderEmails("shipped", [orderId]);
 
   revalidatePath("/admin/orders");
   revalidatePath(`/admin/orders/${orderId}`);
   revalidatePath("/admin/shipping");
+  return {};
+}
+
+// ----- Bulk status change from the Orders list -----------------------------------------------
+
+export type BulkOrderStatus = "payment_confirmed" | "shipped" | "delivered" | "cancelled";
+
+const BULK_STATUSES: BulkOrderStatus[] = ["payment_confirmed", "shipped", "delivered", "cancelled"];
+const MAX_BULK_ORDERS = 100;
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export interface BulkUpdateResult {
+  error?: string;
+  /** Orders moved to the new status. */
+  updated: number;
+  /** Already had that status. */
+  unchanged: number;
+  /** Left alone: not paid yet, or cancelled (only Cancel applies to those). */
+  skipped: number;
+  /** Shipping emails queued for the orders that just shipped. */
+  emailsQueued: number;
+}
+
+type BulkRow = { id: string; payment_status: PaymentStatus; order_status: OrderStatus; shipped_at?: string | null };
+
+/**
+ * Moves many orders to one status. Shipped / Delivered / Payment Confirmed apply only to paid
+ * orders that aren't cancelled; Cancel applies to any. Orders that just shipped get their
+ * shipping email through the queue (one at a time), with their tracking link.
+ */
+export async function bulkUpdateOrderStatus(orderIds: string[], status: BulkOrderStatus): Promise<BulkUpdateResult> {
+  const { supabase } = await requireAdmin();
+  const nothing = { updated: 0, unchanged: 0, skipped: 0, emailsQueued: 0 };
+
+  if (!BULK_STATUSES.includes(status)) return { ...nothing, error: "Pick a status." };
+  const ids = [...new Set(Array.isArray(orderIds) ? orderIds : [])].filter(
+    (id): id is string => typeof id === "string" && UUID_PATTERN.test(id)
+  );
+  if (ids.length === 0) return { ...nothing, error: "Select at least one order." };
+  if (ids.length > MAX_BULK_ORDERS) return { ...nothing, error: `Update up to ${MAX_BULK_ORDERS} orders at a time.` };
+
+  // shipped_at exists once 0017_shipping_labels.sql has run
+  let rows: BulkRow[];
+  let hasShipDate = true;
+  const withShipDate = await supabase.from("orders").select("id, payment_status, order_status, shipped_at").in("id", ids);
+  if (withShipDate.error) {
+    hasShipDate = false;
+    const plain = await supabase.from("orders").select("id, payment_status, order_status").in("id", ids);
+    if (plain.error) return { ...nothing, error: GENERIC_ERROR };
+    rows = (plain.data ?? []) as BulkRow[];
+  } else {
+    rows = (withShipDate.data ?? []) as BulkRow[];
+  }
+
+  const allowed = (row: BulkRow) =>
+    status === "cancelled" || (row.payment_status === "paid" && row.order_status !== "cancelled");
+
+  const unchanged = rows.filter((row) => row.order_status === status);
+  const toMove = rows.filter((row) => row.order_status !== status && allowed(row));
+  const skipped = ids.length - unchanged.length - toMove.length;
+
+  if (toMove.length > 0) {
+    const now = new Date().toISOString();
+    // A first-time shipment gets today's ship date (for its label); a re-ship keeps the old one.
+    const needShipDate = status === "shipped" && hasShipDate ? toMove.filter((row) => !row.shipped_at) : [];
+    const needShipDateIds = new Set(needShipDate.map((row) => row.id));
+    const plainIds = toMove.filter((row) => !needShipDateIds.has(row.id)).map((row) => row.id);
+
+    const results = await Promise.all([
+      needShipDate.length > 0
+        ? supabase.from("orders").update({ order_status: status, shipped_at: now }).in("id", [...needShipDateIds])
+        : null,
+      plainIds.length > 0 ? supabase.from("orders").update({ order_status: status }).in("id", plainIds) : null,
+    ]);
+    if (results.some((result) => result?.error)) {
+      revalidatePath("/admin", "layout");
+      return { ...nothing, error: GENERIC_ERROR };
+    }
+  }
+
+  // Only orders that weren't out the door already: moving Delivered back to Shipped emails no one.
+  const emailsQueued =
+    status === "shipped"
+      ? await queueOrderEmails(
+          "shipped",
+          toMove.filter((row) => row.order_status !== "delivered").map((row) => row.id)
+        )
+      : 0;
+
+  revalidatePath("/admin", "layout");
+  return { updated: toMove.length, unchanged: unchanged.length, skipped, emailsQueued };
+}
+
+/** Puts the last two weeks' failed customer emails back in the queue. */
+export async function retryFailedOrderEmails(): Promise<{ error?: string }> {
+  await requireAdmin();
+  await retryFailedEmails();
+  revalidatePath("/admin/orders");
+  revalidatePath("/admin");
   return {};
 }

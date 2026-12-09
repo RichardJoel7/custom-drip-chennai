@@ -9,9 +9,7 @@ import {
   getCashfreePayments,
   type CashfreePaymentStatus,
 } from "@/lib/payments/cashfree";
-import { sendPaymentConfirmedEmail } from "@/services/notifications";
-
-const NOTIFIABLE_FIELDS = "order_number, email, full_name, total, tracking_token, courier_name, courier_tracking_number";
+import { queueOrderEmails } from "@/services/email-queue";
 
 /** Where an online payment stands, as far as the customer is concerned. */
 export type OnlinePaymentState =
@@ -169,8 +167,8 @@ export async function syncOnlinePayment(orderId: string): Promise<OnlinePaymentS
       })
       .eq("id", order.id)
       .eq("payment_status", "awaiting_payment")
-      .select(NOTIFIABLE_FIELDS);
-    if (updated?.[0]) await sendPaymentConfirmedEmail(updated[0]);
+      .select("id");
+    if (updated?.[0]) await queueOrderEmails("payment_confirmed", [updated[0].id]);
     return { state: "paid", method: success.payment_group ?? null };
   }
 

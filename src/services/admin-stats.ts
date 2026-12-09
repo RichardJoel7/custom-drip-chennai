@@ -1,97 +1,374 @@
+import "server-only";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
+import type { AdminOrderRow } from "@/services/orders";
+import type { PaymentStatus } from "@/types";
+
+// The admin Dashboard's numbers. Every period is in India time (the server itself may run on UTC,
+// where "today" would start at 5:30 am).
 
 export type StatsPeriod = "today" | "week" | "month" | "quarter" | "year";
 
-export const STATS_PERIODS: { value: StatsPeriod; label: string }[] = [
-  { value: "today", label: "Today" },
-  { value: "week", label: "This Week" },
-  { value: "month", label: "This Month" },
-  { value: "quarter", label: "This Quarter" },
-  { value: "year", label: "This Year" },
+export const STATS_PERIODS: { value: StatsPeriod; label: string; compare: string }[] = [
+  { value: "today", label: "Today", compare: "vs same time yesterday" },
+  { value: "week", label: "This Week", compare: "vs same time last week" },
+  { value: "month", label: "This Month", compare: "vs same time last month" },
+  { value: "quarter", label: "This Quarter", compare: "vs same time last quarter" },
+  { value: "year", label: "This Year", compare: "vs same time last year" },
 ];
 
-export function isStatsPeriod(value: string | undefined): value is StatsPeriod {
-  return STATS_PERIODS.some((p) => p.value === value);
+export type ChartBucket = "hour" | "day" | "week" | "month";
+
+const IST_OFFSET_MS = 330 * 60_000;
+const HOUR_MS = 60 * 60_000;
+const DAY_MS = 24 * HOUR_MS;
+/** The longest custom range: two years of days. */
+const MAX_CUSTOM_DAYS = 731;
+
+export interface DashboardRange {
+  period: StatsPeriod | "custom";
+  /** "This Month", or the dates of a custom range. */
+  label: string;
+  /** "1 Dec – 31 Dec 2026" */
+  dates: string;
+  /** Inclusive start, exclusive end of the chart (the whole period, even the part still to come). */
+  start: Date;
+  end: Date;
+  compareStart: Date;
+  compareEnd: Date;
+  compareLabel: string;
+  bucket: ChartBucket;
+  /** YYYY-MM-DD (India) for the custom range picker. */
+  from: string;
+  to: string;
+  today: string;
 }
 
-function getPeriodStart(period: StatsPeriod): Date {
-  const now = new Date();
-  const start = new Date(now);
-  start.setHours(0, 0, 0, 0);
+// ----- India-time calendar helpers ----------------------------------------------------------
 
+function istParts(date: Date) {
+  const shifted = new Date(date.getTime() + IST_OFFSET_MS);
+  return {
+    year: shifted.getUTCFullYear(),
+    month: shifted.getUTCMonth(),
+    day: shifted.getUTCDate(),
+    weekday: shifted.getUTCDay(),
+    hour: shifted.getUTCHours(),
+  };
+}
+
+/** Midnight in India at the start of that day (day and month may overflow, as in Date.UTC). */
+function istMidnight(year: number, month: number, day: number) {
+  return new Date(Date.UTC(year, month, day) - IST_OFFSET_MS);
+}
+
+function isoDay(date: Date) {
+  const { year, month, day } = istParts(date);
+  return `${year}-${String(month + 1).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+}
+
+function parseDay(value: unknown): Date | null {
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return null;
+  const [year, month, day] = value.split("-").map(Number);
+  const date = istMidnight(year, month - 1, day);
+  return isoDay(date) === value ? date : null; // rejects 2026-02-31
+}
+
+function format(date: Date, options: Intl.DateTimeFormatOptions) {
+  return new Intl.DateTimeFormat("en-IN", { timeZone: "Asia/Kolkata", ...options }).format(date);
+}
+
+/** "9 Dec 2026", or "1 Dec – 31 Dec 2026" (end exclusive). */
+function describeDates(start: Date, end: Date) {
+  const last = new Date(end.getTime() - 1);
+  const withYear: Intl.DateTimeFormatOptions = { day: "numeric", month: "short", year: "numeric" };
+  if (isoDay(start) === isoDay(last)) return format(start, withYear);
+  const sameYear = istParts(start).year === istParts(last).year;
+  return `${format(start, sameYear ? { day: "numeric", month: "short" } : withYear)} – ${format(last, withYear)}`;
+}
+
+function bucketFor(start: Date, end: Date): ChartBucket {
+  const days = (end.getTime() - start.getTime()) / DAY_MS;
+  if (days <= 1) return "hour";
+  if (days <= 45) return "day";
+  if (days <= 200) return "week";
+  return "month";
+}
+
+/** The period from ?period=… or a custom ?from=…&to=… (India dates), as of `now`. */
+export function resolveDashboardRange(
+  params: { period?: unknown; from?: unknown; to?: unknown },
+  now = new Date()
+): DashboardRange {
+  const today = isoDay(now);
+  const fromDay = parseDay(params.from);
+  const toDay = parseDay(params.to);
+
+  if (fromDay || toDay) {
+    let first = fromDay ?? toDay!;
+    let last = toDay ?? fromDay!;
+    if (first > last) [first, last] = [last, first];
+    const earliest = new Date(last.getTime() - (MAX_CUSTOM_DAYS - 1) * DAY_MS);
+    if (first < earliest) first = earliest;
+    const start = first;
+    const end = new Date(last.getTime() + DAY_MS);
+    const length = end.getTime() - start.getTime();
+    const days = Math.round(length / DAY_MS);
+    const dates = describeDates(start, end);
+    return {
+      period: "custom",
+      label: "Custom range",
+      dates,
+      start,
+      end,
+      compareStart: new Date(start.getTime() - length),
+      compareEnd: start,
+      compareLabel: days === 1 ? "vs the day before" : `vs the ${days} days before`,
+      bucket: bucketFor(start, end),
+      from: isoDay(start),
+      to: isoDay(last),
+      today,
+    };
+  }
+
+  const period: StatsPeriod = STATS_PERIODS.some((p) => p.value === params.period)
+    ? (params.period as StatsPeriod)
+    : "today";
+  const { year, month, day, weekday } = istParts(now);
+  let start: Date;
+  let end: Date;
+  let compareStart: Date;
   switch (period) {
     case "today":
-      return start;
+    default:
+      start = istMidnight(year, month, day);
+      end = istMidnight(year, month, day + 1);
+      compareStart = istMidnight(year, month, day - 1);
+      break;
     case "week": {
-      const day = start.getDay(); // 0 = Sunday
-      const daysSinceMonday = (day + 6) % 7;
-      start.setDate(start.getDate() - daysSinceMonday);
-      return start;
+      const monday = day - ((weekday + 6) % 7);
+      start = istMidnight(year, month, monday);
+      end = istMidnight(year, month, monday + 7);
+      compareStart = istMidnight(year, month, monday - 7);
+      break;
     }
     case "month":
-      return new Date(now.getFullYear(), now.getMonth(), 1);
+      start = istMidnight(year, month, 1);
+      end = istMidnight(year, month + 1, 1);
+      compareStart = istMidnight(year, month - 1, 1);
+      break;
     case "quarter": {
-      const quarter = Math.floor(now.getMonth() / 3);
-      return new Date(now.getFullYear(), quarter * 3, 1);
+      const first = Math.floor(month / 3) * 3;
+      start = istMidnight(year, first, 1);
+      end = istMidnight(year, first + 3, 1);
+      compareStart = istMidnight(year, first - 3, 1);
+      break;
     }
     case "year":
-      return new Date(now.getFullYear(), 0, 1);
+      start = istMidnight(year, 0, 1);
+      end = istMidnight(year + 1, 0, 1);
+      compareStart = istMidnight(year - 1, 0, 1);
+      break;
   }
-}
 
-export interface DashboardStats {
-  periodOrders: number;
-  periodRevenue: number;
-  periodFailedPayments: number;
-  allTimeOrders: number;
-  pendingPayments: number;
-  toFulfill: number;
-}
-
-export async function getDashboardStats(period: StatsPeriod = "today"): Promise<DashboardStats> {
-  const supabase = await createServerSupabaseClient();
-  const periodStart = getPeriodStart(period).toISOString();
-
-  // "Pending Payments" / "To Fulfill" are live operational queues — things that need your
-  // attention right now — so they deliberately ignore the period filter. Orders / Revenue /
-  // Failed Payments are historical KPIs scoped to the period. Online checkouts that were never
-  // paid (awaiting / failed) aren't counted as orders; the failed ones count as failed payments.
-  const [periodOrdersRes, allTimeOrdersRes, pendingPaymentsRes, failedPaymentsRes, toFulfillRes] =
-    await Promise.all([
-      supabase
-        .from("orders")
-        .select("total, payment_status", { count: "exact" })
-        .not("payment_status", "in", "(awaiting_payment,failed)")
-        .gte("created_at", periodStart),
-      supabase
-        .from("orders")
-        .select("id", { count: "exact", head: true })
-        .not("payment_status", "in", "(awaiting_payment,failed)"),
-      supabase
-        .from("orders")
-        .select("id", { count: "exact", head: true })
-        .eq("payment_status", "pending_verification"),
-      supabase
-        .from("orders")
-        .select("id", { count: "exact", head: true })
-        .in("payment_status", ["rejected", "failed"])
-        .gte("created_at", periodStart),
-      supabase
-        .from("orders")
-        .select("id", { count: "exact", head: true })
-        .eq("order_status", "payment_confirmed"),
-    ]);
-
-  const periodRevenue = (periodOrdersRes.data ?? [])
-    .filter((order) => order.payment_status === "paid")
-    .reduce((sum, order) => sum + Number(order.total), 0);
+  // "So far": the same stretch of the previous period (1–9 Dec vs 1–9 Nov), never past its end.
+  const elapsed = Math.min(now.getTime(), end.getTime()) - start.getTime();
+  const compareEnd = new Date(Math.min(compareStart.getTime() + elapsed, start.getTime()));
+  const meta = STATS_PERIODS.find((p) => p.value === period)!;
 
   return {
-    periodOrders: periodOrdersRes.count ?? 0,
-    periodRevenue,
-    periodFailedPayments: failedPaymentsRes.count ?? 0,
-    allTimeOrders: allTimeOrdersRes.count ?? 0,
-    pendingPayments: pendingPaymentsRes.count ?? 0,
+    period,
+    label: meta.label,
+    dates: describeDates(start, end),
+    start,
+    end,
+    compareStart,
+    compareEnd,
+    compareLabel: meta.compare,
+    bucket: bucketFor(start, end),
+    from: isoDay(start),
+    to: isoDay(new Date(Math.min(now.getTime(), end.getTime() - 1))),
+    today,
+  };
+}
+
+// ----- Numbers ------------------------------------------------------------------------------
+
+export interface PeriodTotals {
+  /** Real orders: everything except online checkouts that were never paid. */
+  orders: number;
+  /** Paid orders' totals. */
+  revenue: number;
+  paidOrders: number;
+  averageOrder: number;
+  /** Online payments that failed and UPI payments that were rejected. */
+  failedPayments: number;
+}
+
+export interface ChartPoint {
+  /** Short axis label: "9am", "Mon", "8 Dec", "Dec". */
+  label: string;
+  /** Tooltip heading: "Mon, 8 Dec 2026". */
+  title: string;
+  orders: number;
+  revenue: number;
+  /** Not reached yet (the rest of this month): drawn empty, without the orders line. */
+  upcoming: boolean;
+}
+
+export interface DashboardData {
+  range: DashboardRange;
+  current: PeriodTotals;
+  previous: PeriodTotals;
+  chart: ChartPoint[];
+  allTimeOrders: number;
+  /** UPI payments waiting for someone to check them. */
+  pendingPayments: number;
+  /** Paid, not shipped yet. */
+  toFulfill: number;
+  /** Shipped orders whose label isn't printed; null before 0017_shipping_labels.sql. */
+  labelsToPrint: number | null;
+  recentOrders: AdminOrderRow[];
+}
+
+type OrderPoint = { created_at: string; total: number | string; payment_status: PaymentStatus };
+
+const NOT_REAL_ORDER: PaymentStatus[] = ["awaiting_payment", "failed"];
+
+function totalsOf(rows: OrderPoint[]): PeriodTotals {
+  let orders = 0;
+  let revenue = 0;
+  let paidOrders = 0;
+  let failedPayments = 0;
+  for (const row of rows) {
+    if (!NOT_REAL_ORDER.includes(row.payment_status)) orders += 1;
+    if (row.payment_status === "paid") {
+      revenue += Number(row.total);
+      paidOrders += 1;
+    }
+    if (row.payment_status === "failed" || row.payment_status === "rejected") failedPayments += 1;
+  }
+  return { orders, revenue, paidOrders, averageOrder: paidOrders > 0 ? revenue / paidOrders : 0, failedPayments };
+}
+
+function chartSlots(range: DashboardRange): { start: number; end: number; label: string; title: string }[] {
+  const slots: { start: number; end: number; label: string; title: string }[] = [];
+  const endTime = range.end.getTime();
+  const spansYears = istParts(range.start).year !== istParts(new Date(endTime - 1)).year;
+  let cursor = range.start;
+
+  while (cursor.getTime() < endTime && slots.length < 400) {
+    let next: Date;
+    let label: string;
+    let title: string;
+    const parts = istParts(cursor);
+
+    if (range.bucket === "hour") {
+      next = new Date(cursor.getTime() + HOUR_MS);
+      const clock = (hour: number) => `${hour % 12 || 12}${hour < 12 || hour === 24 ? "am" : "pm"}`;
+      label = clock(parts.hour);
+      title = `${format(cursor, { day: "numeric", month: "short" })} · ${clock(parts.hour)} – ${clock(parts.hour + 1)}`;
+    } else if (range.bucket === "day") {
+      next = new Date(cursor.getTime() + DAY_MS);
+      label = format(cursor, (endTime - range.start.getTime()) / DAY_MS <= 7 ? { weekday: "short" } : { day: "numeric", month: "short" });
+      title = `${format(cursor, { weekday: "short" })}, ${format(cursor, { day: "numeric", month: "short", year: "numeric" })}`;
+    } else if (range.bucket === "week") {
+      next = new Date(Math.min(cursor.getTime() + 7 * DAY_MS, endTime));
+      label = format(cursor, { day: "numeric", month: "short" });
+      title = describeDates(cursor, next);
+    } else {
+      next = new Date(Math.min(istMidnight(parts.year, parts.month + 1, 1).getTime(), endTime));
+      label = format(cursor, spansYears ? { month: "short", year: "2-digit" } : { month: "short" });
+      const wholeMonth = parts.day === 1 && istParts(next).day === 1;
+      title = wholeMonth ? format(cursor, { month: "long", year: "numeric" }) : describeDates(cursor, next);
+    }
+
+    slots.push({ start: cursor.getTime(), end: next.getTime(), label, title });
+    cursor = next;
+  }
+  return slots;
+}
+
+type Db = Awaited<ReturnType<typeof createServerSupabaseClient>>;
+
+/** Every order created in [from, to), a thousand at a time (the API's page limit). */
+async function ordersBetween(supabase: Db, from: Date, to: Date): Promise<OrderPoint[]> {
+  const rows: OrderPoint[] = [];
+  const pageSize = 1000;
+  for (let offset = 0; offset < 100_000; offset += pageSize) {
+    const { data, error } = await supabase
+      .from("orders")
+      .select("created_at, total, payment_status")
+      .gte("created_at", from.toISOString())
+      .lt("created_at", to.toISOString())
+      .order("created_at")
+      .order("id")
+      .range(offset, offset + pageSize - 1);
+    if (error || !data) break;
+    rows.push(...(data as OrderPoint[]));
+    if (data.length < pageSize) break;
+  }
+  return rows;
+}
+
+export async function getDashboardData(range: DashboardRange): Promise<DashboardData> {
+  const supabase = await createServerSupabaseClient();
+  const count = () => supabase.from("orders").select("id", { count: "exact", head: true });
+
+  // The attention counts are live queues — what needs doing now — so they ignore the period.
+  const [rows, allTimeRes, pendingRes, toFulfillRes, labelsRes, recentRes] = await Promise.all([
+    ordersBetween(supabase, range.compareStart, range.end),
+    count().not("payment_status", "in", "(awaiting_payment,failed)"),
+    count().eq("payment_status", "pending_verification"),
+    count().eq("order_status", "payment_confirmed"),
+    count().eq("order_status", "shipped").is("label_printed_at", null),
+    supabase
+      .from("orders")
+      .select("id, order_number, full_name, city, created_at, total, payment_status, order_status")
+      .not("payment_status", "in", "(awaiting_payment,failed)")
+      .order("created_at", { ascending: false })
+      .limit(6),
+  ]);
+
+  const startTime = range.start.getTime();
+  const compareStartTime = range.compareStart.getTime();
+  const compareEndTime = range.compareEnd.getTime();
+  const currentRows: OrderPoint[] = [];
+  const previousRows: OrderPoint[] = [];
+  for (const row of rows) {
+    const time = new Date(row.created_at).getTime();
+    if (time >= startTime) currentRows.push(row);
+    else if (time >= compareStartTime && time < compareEndTime) previousRows.push(row);
+  }
+
+  const slots = chartSlots(range);
+  const now = Date.now();
+  const chart: ChartPoint[] = slots.map((slot) => ({
+    label: slot.label,
+    title: slot.title,
+    orders: 0,
+    revenue: 0,
+    upcoming: slot.start > now,
+  }));
+  let slotIndex = 0;
+  for (const row of currentRows) {
+    // rows come oldest first, so the slot only ever moves forward
+    const time = new Date(row.created_at).getTime();
+    while (slotIndex < slots.length - 1 && time >= slots[slotIndex].end) slotIndex += 1;
+    const point = chart[slotIndex];
+    if (!point) continue;
+    if (!NOT_REAL_ORDER.includes(row.payment_status)) point.orders += 1;
+    if (row.payment_status === "paid") point.revenue += Number(row.total);
+  }
+
+  return {
+    range,
+    current: totalsOf(currentRows),
+    previous: totalsOf(previousRows),
+    chart,
+    allTimeOrders: allTimeRes.count ?? 0,
+    pendingPayments: pendingRes.count ?? 0,
     toFulfill: toFulfillRes.count ?? 0,
+    labelsToPrint: labelsRes.error ? null : (labelsRes.count ?? 0),
+    recentOrders: (recentRes.data ?? []) as AdminOrderRow[],
   };
 }
