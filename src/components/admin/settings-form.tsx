@@ -5,6 +5,8 @@ import { Button } from "@/components/ui/button";
 import { Input, Label, FieldError } from "@/components/ui/input";
 import { SingleImageUploader } from "@/components/admin/single-image-uploader";
 import { updateSettings } from "@/app/admin/(dashboard)/settings/actions";
+import { codTerms } from "@/lib/payments/cod";
+import { formatPrice } from "@/lib/utils/format";
 import type { Settings } from "@/types";
 
 export function SettingsForm({ settings }: { settings: Settings }) {
@@ -19,6 +21,18 @@ export function SettingsForm({ settings }: { settings: Settings }) {
   const [freeShippingThreshold, setFreeShippingThreshold] = useState(
     String(settings.free_shipping_threshold)
   );
+  // Cash on Delivery: its columns exist once 0023_cash_on_delivery.sql has run
+  const codReady = settings.cod_enabled !== undefined;
+  const [codEnabled, setCodEnabled] = useState(settings.cod_enabled ?? false);
+  const [codFee, setCodFee] = useState(String(settings.cod_fee ?? 100));
+  const [codAdvance, setCodAdvance] = useState(String(settings.cod_advance ?? 200));
+  // what a ₹599 tee costs with COD, with the numbers as typed
+  const codExample = codTerms(599, {
+    ...settings,
+    cod_enabled: true,
+    cod_fee: Number(codFee) || 0,
+    cod_advance: Number(codAdvance) || 0,
+  });
 
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
@@ -39,6 +53,9 @@ export function SettingsForm({ settings }: { settings: Settings }) {
       upiQrImageUrl,
       standardShippingFee: Number(standardShippingFee) || 0,
       freeShippingThreshold: Number(freeShippingThreshold) || 0,
+      ...(codReady
+        ? { cod: { enabled: codEnabled, fee: Number(codFee) || 0, advance: Number(codAdvance) || 0 } }
+        : {}),
     });
 
     setSaving(false);
@@ -120,6 +137,58 @@ export function SettingsForm({ settings }: { settings: Settings }) {
             />
           </div>
         </div>
+      </section>
+
+      <section>
+        <h2 className="font-display text-xl tracking-wide">CASH ON DELIVERY</h2>
+        {codReady ? (
+          <div className="mt-4 space-y-4">
+            <label className="flex cursor-pointer items-start gap-3 border border-border p-4">
+              <input
+                type="checkbox"
+                checked={codEnabled}
+                onChange={(e) => setCodEnabled(e.target.checked)}
+                className="mt-0.5 h-5 w-5 flex-none cursor-pointer accent-foreground"
+              />
+              <span>
+                <span className="block text-sm font-semibold">Offer Cash on Delivery at checkout</span>
+                <span className="mt-0.5 block text-xs text-muted-foreground">
+                  For shop tees only — never for Customize Yourself tees. Needs online payments (Cashfree), since the
+                  advance is paid online.
+                </span>
+              </span>
+            </label>
+            <div className="grid gap-4 sm:grid-cols-2">
+              <div>
+                <Label htmlFor="codFee">COD Charge (₹)</Label>
+                <Input id="codFee" inputMode="decimal" value={codFee} onChange={(e) => setCodFee(e.target.value)} />
+                <p className="mt-1 text-xs text-muted-foreground">Added to the order total.</p>
+              </div>
+              <div>
+                <Label htmlFor="codAdvance">Advance (₹)</Label>
+                <Input
+                  id="codAdvance"
+                  inputMode="decimal"
+                  value={codAdvance}
+                  onChange={(e) => setCodAdvance(e.target.value)}
+                />
+                <p className="mt-1 text-xs text-muted-foreground">Paid online with the COD charge.</p>
+              </div>
+            </div>
+            {codExample && (
+              <p className="bg-muted px-4 py-3 text-sm">
+                Example: a {formatPrice(599)} tee costs <b>{formatPrice(codExample.total)}</b> with COD —{" "}
+                <b>{formatPrice(codExample.payNow)}</b> paid online now, <b>{formatPrice(codExample.onDelivery)}</b>{" "}
+                collected on delivery. Prepaid stays {formatPrice(599)}.
+              </p>
+            )}
+          </div>
+        ) : (
+          <p className="mt-4 text-sm text-muted-foreground">
+            Run <code className="font-mono">supabase/migrations/0023_cash_on_delivery.sql</code> in the Supabase SQL
+            Editor to turn on Cash on Delivery.
+          </p>
+        )}
       </section>
 
       <FieldError>{error ?? undefined}</FieldError>

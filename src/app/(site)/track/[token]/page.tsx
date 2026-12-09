@@ -5,8 +5,9 @@ import { GarmentMockup } from "@/components/custom/garment-mockup";
 import { mockupFromSnapshot } from "@/lib/custom/mockup";
 import { OrderTimeline } from "@/components/track/order-timeline";
 import { customDetailsOf, orderItemVariantLabel, placementsOf } from "@/lib/custom/order-item";
+import { dueOnDelivery, isCodOrder, paidOnlineAmount } from "@/lib/payments/cod";
+import { customerPaymentLabel } from "@/lib/payments/refunds";
 import { formatDate, formatPrice } from "@/lib/utils/format";
-import { PAYMENT_STATUS_LABELS } from "@/types";
 import { getOrderByTrackingToken } from "@/services/orders";
 import { getSettings } from "@/services/settings";
 
@@ -21,6 +22,11 @@ export default async function TrackOrderPage({
   const [order, settings] = await Promise.all([getOrderByTrackingToken(token), getSettings()]);
 
   if (!order) notFound();
+
+  // Cash on Delivery: the advance is paid online, the rest when the parcel arrives
+  const cod = isCodOrder(order);
+  const delivered = order.order_status === "delivered";
+  const paymentStatus = customerPaymentLabel(order);
 
   const trackingUrl = order.courier_tracking_number
     ? `https://www.google.com/search?q=${encodeURIComponent(
@@ -76,15 +82,41 @@ export default async function TrackOrderPage({
           })}
         </div>
 
-        <div className="mt-4 flex items-center justify-between border-t border-border pt-4">
+        {cod && Number(order.cod_fee) > 0 && (
+          <div className="mt-4 flex items-center justify-between border-t border-border pt-4">
+            <span className="text-sm text-muted-foreground">COD charge</span>
+            <span className="text-sm font-semibold">{formatPrice(Number(order.cod_fee))}</span>
+          </div>
+        )}
+
+        <div
+          className={`flex items-center justify-between ${cod && Number(order.cod_fee) > 0 ? "mt-2" : "mt-4 border-t border-border pt-4"}`}
+        >
           <span className="text-sm text-muted-foreground">Total</span>
           <span className="font-bold">{formatPrice(order.total)}</span>
         </div>
 
         <div className="mt-2 flex items-center justify-between">
-          <span className="text-sm text-muted-foreground">Payment Status</span>
-          <span className="text-sm font-semibold">{PAYMENT_STATUS_LABELS[order.payment_status]}</span>
+          <span className="text-sm text-muted-foreground">Payment</span>
+          <span className="text-sm font-semibold">{cod ? "Cash on Delivery" : "Prepaid"}</span>
         </div>
+
+        <div className="mt-2 flex items-center justify-between">
+          <span className="text-sm text-muted-foreground">Payment Status</span>
+          <span className="text-sm font-semibold">{paymentStatus}</span>
+        </div>
+
+        {cod && order.payment_status === "paid" && !delivered && order.order_status !== "cancelled" && (
+          <div className="mt-4 flex items-center justify-between gap-3 rounded-xl bg-muted px-4 py-3">
+            <span className="text-sm">
+              <span className="block font-semibold">Pay on delivery</span>
+              <span className="block text-xs text-muted-foreground">
+                {formatPrice(paidOnlineAmount(order))} already paid online
+              </span>
+            </span>
+            <span className="font-display text-2xl tracking-wide">{formatPrice(dueOnDelivery(order))}</span>
+          </div>
+        )}
       </div>
 
       <div className="mt-8">

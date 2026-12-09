@@ -1,10 +1,12 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { redirect } from "next/navigation";
 import { TrackPurchase } from "@/components/analytics/track-events";
 import { ClearOrderedItems, RefreshWhilePending, RetryPaymentButton } from "@/components/checkout/payment-return";
 import { YouMayLike } from "@/components/products/you-may-like";
 import { LinkButton } from "@/components/ui/button";
 import { cashfreeConfig, PAYMENT_WINDOW_MINUTES } from "@/lib/payments/cashfree";
+import { dueOnDelivery, isCodOrder, paidOnlineAmount } from "@/lib/payments/cod";
 import { paymentMethodLabel } from "@/lib/payments/labels";
 import { formatPrice } from "@/lib/utils/format";
 import { getOrderByTrackingToken } from "@/services/orders";
@@ -48,10 +50,20 @@ export default async function OrderSuccessPage({
     );
   }
 
+  // A paid order cancelled since (refunded, or a COD advance kept): its tracking page says so.
+  if (found.order_status === "cancelled" && (found.payment_status === "paid" || found.payment_status === "refunded")) {
+    redirect(`/track/${found.tracking_token}`);
+  }
+
   // Coming back from Cashfree: ask Cashfree how the payment went before showing anything.
   // (`order` isn't re-read afterwards: within one page load that would return the same copy.)
   const order: OrderWithItems = found;
   const online: OnlinePaymentState | null = found.payment_method === "cashfree" ? await syncOnlinePayment(found.id) : null;
+  // Cash on Delivery: only the advance is paid online, the rest to the courier
+  const cod = isCodOrder(order);
+  const payNow = formatPrice(paidOnlineAmount(order));
+  const onDelivery = formatPrice(dueOnDelivery(order));
+  const paymentName = cod ? "COD advance" : "payment";
 
   if (online?.state === "failed") {
     return (
@@ -86,14 +98,14 @@ export default async function OrderSuccessPage({
             {/* it's almost certainly going through, so nothing is left in the cart to pay for twice */}
             <ClearOrderedItems buyNow={buyNow} />
             <p>
-              Your bank is still confirming the payment of <b>{formatPrice(order.total)}</b> for order{" "}
+              Your bank is still confirming the {paymentName} of <b>{payNow}</b> for order{" "}
               {order.order_number}. This page updates by itself — please don&apos;t pay again. We&apos;ll email you
               as soon as it&apos;s confirmed.
             </p>
           </>
         ) : (
           <p>
-            Order {order.order_number} is saved, but the payment of <b>{formatPrice(order.total)}</b> wasn&apos;t completed.
+            Order {order.order_number} is saved, but the {paymentName} of <b>{payNow}</b> wasn&apos;t completed.
             You can try again within {PAYMENT_WINDOW_MINUTES} minutes of placing it. If money left your account for a
             failed try, your bank returns it automatically.
           </p>
@@ -146,9 +158,11 @@ export default async function OrderSuccessPage({
           {paidOnline ? "ORDER CONFIRMED" : "ORDER PLACED SUCCESSFULLY"}
         </h1>
         <p className="mt-3 text-muted-foreground">
-          {paidOnline
-            ? "We've received your payment. We'll start on your order and email you as soon as it ships."
-            : "We've received your order. Your payment will be verified and we'll begin processing your order shortly."}
+          {paidOnline && cod
+            ? `We've received your advance. Please keep ${onDelivery} ready to pay when your order is delivered — we'll email you as soon as it ships.`
+            : paidOnline
+              ? "We've received your payment. We'll start on your order and email you as soon as it ships."
+              : "We've received your order. Your payment will be verified and we'll begin processing your order shortly."}
         </p>
       </div>
 
@@ -157,11 +171,20 @@ export default async function OrderSuccessPage({
         {order.coupon_code && Number(order.discount_amount) > 0 && (
           <Row label={`Coupon ${order.coupon_code}`} value={`−${formatPrice(Number(order.discount_amount))}`} />
         )}
+        {cod && Number(order.cod_fee) > 0 && <Row label="COD charge" value={formatPrice(Number(order.cod_fee))} />}
         <Row label="Total" value={formatPrice(order.total)} />
-        <Row
-          label="Payment"
-          value={paidOnline ? `Paid${method ? ` · ${method}` : ""}` : "Payment submitted for verification"}
-        />
+        {cod ? (
+          <>
+            <Row label="Payment" value="Cash on Delivery" />
+            <Row label={paidOnline ? "Paid online" : "Advance"} value={`${payNow}${paidOnline && method ? ` · ${method}` : ""}`} />
+            <Row label="Pay on delivery" value={onDelivery} strong />
+          </>
+        ) : (
+          <Row
+            label="Payment"
+            value={paidOnline ? `Paid${method ? ` · ${method}` : ""}` : "Payment submitted for verification"}
+          />
+        )}
       </div>
 
       <div className="mt-6 space-y-1 border border-border p-5 text-sm">
@@ -213,11 +236,11 @@ function Notice({ heading, icon, children }: { heading: string; icon: string; ch
   );
 }
 
-function Row({ label, value }: { label: string; value: string }) {
+function Row({ label, value, strong = false }: { label: string; value: string; strong?: boolean }) {
   return (
     <div className="flex items-start justify-between gap-4">
-      <span className="flex-none text-sm text-muted-foreground">{label}</span>
-      <span className="text-right font-semibold">{value}</span>
+      <span className={`flex-none text-sm ${strong ? "font-semibold" : "text-muted-foreground"}`}>{label}</span>
+      <span className={`text-right ${strong ? "text-lg font-bold" : "font-semibold"}`}>{value}</span>
     </div>
   );
 }

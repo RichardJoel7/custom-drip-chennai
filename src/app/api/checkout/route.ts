@@ -24,6 +24,10 @@ const FRIENDLY_ERRORS: Record<string, string> = {
     "A garment, colour, size, fabric or print option on one of your custom tees is no longer available. Please design it again.",
   DESIGN_UNAVAILABLE: "A design on one of your custom tees is no longer available. Please pick another design.",
   INVALID_PAYMENT_METHOD: "Online payment isn't available right now. Please refresh the page and try again.",
+  // place_cod_order(), 0023
+  COD_UNAVAILABLE: "Cash on Delivery isn't available right now. Please choose Prepaid.",
+  COD_NOT_FOR_CUSTOM: "Cash on Delivery isn't available for Customize Yourself tees. Please choose Prepaid.",
+  COD_NOT_NEEDED: "Your COD advance already covers this order, so please choose Prepaid.",
 };
 
 function friendlyMessageFor(rawMessage: string): string {
@@ -74,6 +78,7 @@ export async function POST(request: Request) {
   }
   // Unpaid online orders from earlier give their stock back before this one takes any.
   if (online) await settleStaleOnlinePayments();
+  const cod = input.paymentType === "cod";
 
   const productItems = input.items.flatMap((item) =>
     item.type === "custom"
@@ -107,7 +112,7 @@ export async function POST(request: Request) {
   );
 
   const couponCode = input.couponCode ? normalizeCouponCode(input.couponCode) : "";
-  const orderArgs = {
+  const customerArgs = {
     p_full_name: input.fullName,
     p_mobile_number: input.mobileNumber,
     p_email: input.email || null,
@@ -122,26 +127,41 @@ export async function POST(request: Request) {
     p_upi_transaction_id: online ? null : input.upiTransactionId,
     p_items: productItems,
     p_auth_user_id: user.id,
+  };
+  const orderArgs = {
+    ...customerArgs,
     // Only sent when needed, so product-only orders keep working on a database that
     // hasn't run 0009_custom_studio.sql yet.
     ...(customItems.length > 0 ? { p_custom_items: customItems } : {}),
     // Only sent for online payments, so manual UPI keeps working before 0018_online_payments.sql.
     ...(online ? { p_payment_method: "cashfree" } : {}),
   };
-  // With a coupon, the same order plus the discount in one transaction (0019_coupons.sql);
+  // COD: its own function, which adds the COD charge and works out the advance (0023).
+  // Otherwise, with a coupon, the same order plus the discount in one transaction (0019_coupons.sql);
   // without one, plain place_order, so checkout works on a database that hasn't run 0019 yet.
-  const { data, error } = couponCode
-    ? await supabase.rpc("place_order_with_coupon", {
-        ...orderArgs,
+  const { data, error } = cod
+    ? await supabase.rpc("place_cod_order", {
+        ...customerArgs,
         p_custom_items: customItems,
-        p_payment_method: online ? "cashfree" : "upi_manual",
-        p_coupon_code: couponCode,
+        p_coupon_code: couponCode || null,
       })
-    : await supabase.rpc("place_order", orderArgs);
+    : couponCode
+      ? await supabase.rpc("place_order_with_coupon", {
+          ...orderArgs,
+          p_custom_items: customItems,
+          p_payment_method: online ? "cashfree" : "upi_manual",
+          p_coupon_code: couponCode,
+        })
+      : await supabase.rpc("place_order", orderArgs);
 
   if (error) {
+    // PGRST202: place_cod_order() doesn't exist, i.e. 0023 hasn't been run on this database
+    if (cod && error.code === "PGRST202") {
+      console.error("place_cod_order is missing — run 0023_cash_on_delivery.sql");
+      return NextResponse.json({ error: FRIENDLY_ERRORS.COD_UNAVAILABLE }, { status: 400 });
+    }
     const couponProblem = couponErrorMessage(error.message);
-    if (!couponProblem) console.error("place_order failed:", error);
+    if (!couponProblem && !error.message.includes("COD_")) console.error("place_order failed:", error);
     return NextResponse.json(
       { error: couponProblem ?? friendlyMessageFor(error.message), ...(couponProblem ? { couponError: true } : {}) },
       { status: 400 }

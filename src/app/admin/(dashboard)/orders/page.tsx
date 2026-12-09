@@ -14,11 +14,12 @@ import {
   getOrderStatusCounts,
   ORDER_STATUS_FILTERS,
   PAYMENT_FILTERS,
+  PAYMENT_TYPE_FILTERS,
   type AdminOrderFilters,
   type PaymentFilter,
 } from "@/services/orders";
 import { settleStaleOnlinePayments } from "@/services/payments";
-import { ORDER_STATUS_LABELS, type OrderStatus } from "@/types";
+import { ORDER_STATUS_LABELS, type OrderStatus, type PaymentType } from "@/types";
 
 export const metadata: Metadata = { title: "Orders" };
 
@@ -27,12 +28,19 @@ const PAYMENT_FILTER_LABELS: Record<PaymentFilter, string> = {
   pending_verification: "Pending verification",
   awaiting_payment: "Awaiting payment",
   failed: "Failed / rejected",
+  refunded: "Refunded",
+};
+
+const PAYMENT_TYPE_LABELS: Record<PaymentType, string> = {
+  prepaid: "Prepaid",
+  cod: "Cash on Delivery",
 };
 
 function ordersHref(filters: AdminOrderFilters, page = 1) {
   const params = new URLSearchParams();
   if (filters.status) params.set("status", filters.status);
   if (filters.payment) params.set("payment", filters.payment);
+  if (filters.type) params.set("type", filters.type);
   if (filters.search) params.set("q", filters.search);
   if (page > 1) params.set("page", String(page));
   const query = params.toString();
@@ -53,6 +61,7 @@ export default async function AdminOrdersPage({ searchParams }: PageProps<"/admi
     search: typeof params.q === "string" ? params.q.trim().slice(0, 80) : "",
     status: pick<OrderStatus>(params.status, ORDER_STATUS_FILTERS),
     payment: pick<PaymentFilter>(params.payment, PAYMENT_FILTERS),
+    type: pick<PaymentType>(params.type, PAYMENT_TYPE_FILTERS),
   };
   const page = Math.max(1, Number.parseInt(typeof params.page === "string" ? params.page : "", 10) || 1);
 
@@ -62,7 +71,7 @@ export default async function AdminOrdersPage({ searchParams }: PageProps<"/admi
     getEmailQueueSummary(),
   ]);
   const pageCount = Math.max(1, Math.ceil(total / ADMIN_ORDERS_PAGE_SIZE));
-  const filtered = Boolean(filters.status || filters.payment || filters.search);
+  const filtered = Boolean(filters.status || filters.payment || filters.type || filters.search);
 
   return (
     <div>
@@ -107,7 +116,7 @@ export default async function AdminOrdersPage({ searchParams }: PageProps<"/admi
         action="/admin/orders"
         method="get"
         role="search"
-        className="mt-4 flex max-w-3xl flex-col gap-2 sm:flex-row"
+        className="mt-4 flex max-w-4xl flex-col gap-2 sm:flex-row"
       >
         {filters.status && <input type="hidden" name="status" value={filters.status} />}
         <Input
@@ -127,6 +136,16 @@ export default async function AdminOrdersPage({ searchParams }: PageProps<"/admi
             ))}
           </Select>
         </div>
+        <div className="sm:w-48 sm:flex-none">
+          <Select name="type" defaultValue={filters.type ?? ""} aria-label="Filter by payment type">
+            <option value="">Prepaid &amp; COD</option>
+            {PAYMENT_TYPE_FILTERS.map((type) => (
+              <option key={type} value={type}>
+                {PAYMENT_TYPE_LABELS[type]}
+              </option>
+            ))}
+          </Select>
+        </div>
         <Button type="submit" variant="outline" size="md" className="flex-none rounded-none">
           Apply
         </Button>
@@ -136,6 +155,7 @@ export default async function AdminOrdersPage({ searchParams }: PageProps<"/admi
         {total} {total === 1 ? "order" : "orders"}
         {filters.status && <> · {ORDER_STATUS_LABELS[filters.status]}</>}
         {filters.payment && <> · {PAYMENT_FILTER_LABELS[filters.payment]}</>}
+        {filters.type && <> · {PAYMENT_TYPE_LABELS[filters.type]}</>}
         {filters.search && <> · matching &ldquo;{filters.search}&rdquo;</>}
         {filtered && (
           <>

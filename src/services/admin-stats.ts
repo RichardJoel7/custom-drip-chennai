@@ -1,7 +1,8 @@
 import "server-only";
+import { revenueOf } from "@/lib/payments/refunds";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 import type { AdminOrderRow } from "@/services/orders";
-import type { PaymentStatus } from "@/types";
+import type { Order, PaymentStatus } from "@/types";
 
 // The admin Dashboard's numbers. Every period is in India time (the server itself may run on UTC,
 // where "today" would start at 5:30 am).
@@ -196,9 +197,14 @@ export function resolveDashboardRange(
 export interface PeriodTotals {
   /** Real orders: everything except online checkouts that were never paid. */
   orders: number;
-  /** Paid orders' totals. */
+  /**
+   * Paid orders' totals. A cancelled prepaid order adds nothing (its money goes back), a cancelled
+   * Cash on Delivery order only its non-refundable advance (see revenueOf()).
+   */
   revenue: number;
+  /** Paid and not cancelled. */
   paidOrders: number;
+  /** The paid, not cancelled orders' average total. */
   averageOrder: number;
   /** Online payments that failed and UPI payments that were rejected. */
   failedPayments: number;
@@ -227,10 +233,18 @@ export interface DashboardData {
   toFulfill: number;
   /** Shipped orders whose label isn't printed; null before 0017_shipping_labels.sql. */
   labelsToPrint: number | null;
+  /** Cash on Delivery orders paid in advance, not delivered yet: the cash couriers still owe. Null before 0023. */
+  codToCollect: { orders: number; amount: number } | null;
+  /** Cancelled prepaid orders still marked paid: their money is owed back. */
+  refundsDue: number;
   recentOrders: AdminOrderRow[];
 }
 
-type OrderPoint = { created_at: string; total: number | string; payment_status: PaymentStatus };
+// payment_type and cod_amount are absent before 0023 (every order prepaid then)
+type OrderPoint = Pick<Order, "created_at" | "total" | "payment_status" | "order_status" | "payment_type" | "cod_amount">;
+
+const POINT_COLUMNS = "created_at, total, payment_status, order_status";
+const COD_COLUMNS = "payment_type, cod_amount";
 
 const NOT_REAL_ORDER: PaymentStatus[] = ["awaiting_payment", "failed"];
 
@@ -238,16 +252,18 @@ function totalsOf(rows: OrderPoint[]): PeriodTotals {
   let orders = 0;
   let revenue = 0;
   let paidOrders = 0;
+  let paidValue = 0;
   let failedPayments = 0;
   for (const row of rows) {
     if (!NOT_REAL_ORDER.includes(row.payment_status)) orders += 1;
-    if (row.payment_status === "paid") {
-      revenue += Number(row.total);
+    revenue += revenueOf(row);
+    if (row.payment_status === "paid" && row.order_status !== "cancelled") {
       paidOrders += 1;
+      paidValue += Number(row.total);
     }
     if (row.payment_status === "failed" || row.payment_status === "rejected") failedPayments += 1;
   }
-  return { orders, revenue, paidOrders, averageOrder: paidOrders > 0 ? revenue / paidOrders : 0, failedPayments };
+  return { orders, revenue, paidOrders, averageOrder: paidOrders > 0 ? paidValue / paidOrders : 0, failedPayments };
 }
 
 function chartSlots(range: DashboardRange): { start: number; end: number; label: string; title: string }[] {
@@ -294,20 +310,44 @@ type Db = Awaited<ReturnType<typeof createServerSupabaseClient>>;
 async function ordersBetween(supabase: Db, from: Date, to: Date): Promise<OrderPoint[]> {
   const rows: OrderPoint[] = [];
   const pageSize = 1000;
-  for (let offset = 0; offset < 100_000; offset += pageSize) {
-    const { data, error } = await supabase
+  let columns = `${POINT_COLUMNS}, ${COD_COLUMNS}`;
+  const page = (offset: number) =>
+    supabase
       .from("orders")
-      .select("created_at, total, payment_status")
+      .select(columns)
       .gte("created_at", from.toISOString())
       .lt("created_at", to.toISOString())
       .order("created_at")
       .order("id")
       .range(offset, offset + pageSize - 1);
+
+  for (let offset = 0; offset < 100_000; offset += pageSize) {
+    let { data, error } = await page(offset);
+    if (error && offset === 0) {
+      // 0023 not run yet: no COD columns, every order is prepaid
+      columns = POINT_COLUMNS;
+      ({ data, error } = await page(offset));
+    }
     if (error || !data) break;
-    rows.push(...(data as OrderPoint[]));
+    rows.push(...(data as unknown as OrderPoint[]));
     if (data.length < pageSize) break;
   }
   return rows;
+}
+
+/** Cancelled prepaid orders still marked paid. */
+async function countRefundsDue(supabase: Db): Promise<number> {
+  const cancelledPaid = () =>
+    supabase
+      .from("orders")
+      .select("id", { count: "exact", head: true })
+      .eq("payment_status", "paid")
+      .eq("order_status", "cancelled");
+  const { count, error } = await cancelledPaid().neq("payment_type", "cod");
+  if (!error) return count ?? 0;
+  // 0023 not run yet: every order is prepaid
+  const plain = await cancelledPaid();
+  return plain.count ?? 0;
 }
 
 export async function getDashboardData(range: DashboardRange): Promise<DashboardData> {
@@ -315,7 +355,7 @@ export async function getDashboardData(range: DashboardRange): Promise<Dashboard
   const count = () => supabase.from("orders").select("id", { count: "exact", head: true });
 
   // The attention counts are live queues — what needs doing now — so they ignore the period.
-  const [rows, allTimeRes, pendingRes, toFulfillRes, labelsRes, recentRes] = await Promise.all([
+  const [rows, allTimeRes, pendingRes, toFulfillRes, labelsRes, recentRes, codRes, refundsDue] = await Promise.all([
     ordersBetween(supabase, range.compareStart, range.end),
     count().not("payment_status", "in", "(awaiting_payment,failed)"),
     count().eq("payment_status", "pending_verification"),
@@ -327,6 +367,14 @@ export async function getDashboardData(range: DashboardRange): Promise<Dashboard
       .not("payment_status", "in", "(awaiting_payment,failed)")
       .order("created_at", { ascending: false })
       .limit(6),
+    supabase
+      .from("orders")
+      .select("cod_amount")
+      .eq("payment_type", "cod")
+      .eq("payment_status", "paid")
+      .in("order_status", ["payment_confirmed", "shipped"])
+      .limit(1000),
+    countRefundsDue(supabase),
   ]);
 
   const startTime = range.start.getTime();
@@ -357,7 +405,7 @@ export async function getDashboardData(range: DashboardRange): Promise<Dashboard
     const point = chart[slotIndex];
     if (!point) continue;
     if (!NOT_REAL_ORDER.includes(row.payment_status)) point.orders += 1;
-    if (row.payment_status === "paid") point.revenue += Number(row.total);
+    point.revenue += revenueOf(row);
   }
 
   return {
@@ -369,6 +417,13 @@ export async function getDashboardData(range: DashboardRange): Promise<Dashboard
     pendingPayments: pendingRes.count ?? 0,
     toFulfill: toFulfillRes.count ?? 0,
     labelsToPrint: labelsRes.error ? null : (labelsRes.count ?? 0),
+    codToCollect: codRes.error
+      ? null
+      : {
+          orders: codRes.data.length,
+          amount: codRes.data.reduce((sum, row) => sum + Number(row.cod_amount), 0),
+        },
+    refundsDue,
     recentOrders: (recentRes.data ?? []) as AdminOrderRow[],
   };
 }

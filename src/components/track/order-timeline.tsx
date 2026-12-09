@@ -18,7 +18,7 @@ export function OrderTimeline({
   if (orderStatus === "cancelled") {
     return (
       <div className="border border-danger bg-danger/5 p-4 text-sm font-semibold uppercase tracking-wide text-danger">
-        This order was cancelled.
+        {paymentStatus === "refunded" ? "This order was cancelled and refunded." : "This order was cancelled."}
       </div>
     );
   }

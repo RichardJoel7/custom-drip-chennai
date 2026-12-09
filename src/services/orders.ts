@@ -1,6 +1,6 @@
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
-import type { Order, OrderStatus, OrderWithItems, PaymentStatus } from "@/types";
+import type { Order, OrderStatus, OrderWithItems, PaymentStatus, PaymentType } from "@/types";
 
 const ORDER_SELECT = `*, order_items ( * )`;
 
@@ -8,19 +8,36 @@ export const ADMIN_ORDERS_PAGE_SIZE = 50;
 
 export type AdminOrderRow = Pick<
   Order,
-  "id" | "order_number" | "full_name" | "city" | "created_at" | "total" | "payment_status" | "order_status"
+  | "id"
+  | "order_number"
+  | "full_name"
+  | "city"
+  | "created_at"
+  | "total"
+  | "payment_status"
+  | "order_status"
+  // absent before 0023_cash_on_delivery.sql (all prepaid then)
+  | "payment_type"
+  | "cod_amount"
 >;
+
+const LIST_COLUMNS = "id, order_number, full_name, city, created_at, total, payment_status, order_status";
+const COD_COLUMNS = "payment_type, cod_amount";
 
 export const ORDER_STATUS_FILTERS: OrderStatus[] = ["new", "payment_confirmed", "shipped", "delivered", "cancelled"];
 
 /** "failed" covers both ways a payment can fail: the online one that never happened, and a rejected UPI. */
-export const PAYMENT_FILTERS = ["paid", "pending_verification", "awaiting_payment", "failed"] as const;
+export const PAYMENT_FILTERS = ["paid", "pending_verification", "awaiting_payment", "failed", "refunded"] as const;
 export type PaymentFilter = (typeof PAYMENT_FILTERS)[number];
+
+export const PAYMENT_TYPE_FILTERS: PaymentType[] = ["prepaid", "cod"];
 
 export interface AdminOrderFilters {
   search: string;
   status: OrderStatus | null;
   payment: PaymentFilter | null;
+  /** Prepaid or Cash on Delivery (0023). */
+  type: PaymentType | null;
 }
 
 /**
@@ -34,27 +51,34 @@ export async function getOrdersPageForAdmin(
 ): Promise<{ orders: AdminOrderRow[]; total: number }> {
   const supabase = await createServerSupabaseClient();
   const from = (page - 1) * ADMIN_ORDERS_PAGE_SIZE;
-  let query = supabase
-    .from("orders")
-    .select("id, order_number, full_name, city, created_at, total, payment_status, order_status", { count: "exact" })
-    .order("created_at", { ascending: false })
-    .range(from, from + ADMIN_ORDERS_PAGE_SIZE - 1);
-
-  if (filters.status) query = query.eq("order_status", filters.status);
-  if (filters.payment === "failed") query = query.in("payment_status", ["failed", "rejected"]);
-  else if (filters.payment) query = query.eq("payment_status", filters.payment);
-
   // Letters, digits and the few symbols in phone numbers/emails; quoted for PostgREST's or().
   const term = filters.search.replace(/[^\p{L}\p{N}@.+\- ]/gu, "").trim();
-  if (term) {
-    query = query.or(
-      ["order_number", "full_name", "mobile_number", "email"].map((column) => `${column}.ilike."*${term}*"`).join(",")
-    );
-  }
 
-  const { data, count, error } = await query;
+  const run = (withCod: boolean) => {
+    let query = supabase
+      .from("orders")
+      .select(withCod ? `${LIST_COLUMNS}, ${COD_COLUMNS}` : LIST_COLUMNS, { count: "exact" })
+      .order("created_at", { ascending: false })
+      .range(from, from + ADMIN_ORDERS_PAGE_SIZE - 1);
+
+    if (filters.status) query = query.eq("order_status", filters.status);
+    if (filters.payment === "failed") query = query.in("payment_status", ["failed", "rejected"]);
+    else if (filters.payment) query = query.eq("payment_status", filters.payment);
+    if (withCod && filters.type) query = query.eq("payment_type", filters.type);
+
+    if (term) {
+      query = query.or(
+        ["order_number", "full_name", "mobile_number", "email"].map((column) => `${column}.ilike."*${term}*"`).join(",")
+      );
+    }
+    return query;
+  };
+
+  let { data, count, error } = await run(true);
+  // 0023 not run yet: no payment types, so every order is prepaid (and none is COD)
+  if (error && filters.type !== "cod") ({ data, count, error } = await run(false));
   if (error || !data) return { orders: [], total: count ?? 0 };
-  return { orders: data as AdminOrderRow[], total: count ?? 0 };
+  return { orders: data as unknown as AdminOrderRow[], total: count ?? 0 };
 }
 
 /** How many orders have each order status (for the Orders page's filter tabs). */

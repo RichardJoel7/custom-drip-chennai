@@ -3,7 +3,7 @@ import { getSettings } from "@/services/settings";
 
 export const metadata: Metadata = {
   title: "Returns & Exchange",
-  description: "Returns and exchange policy for Custom Drip Chennai.",
+  description: "Returns, exchange and refund policy for Custom Drip Chennai.",
   alternates: { canonical: "/returns" },
 };
 
@@ -21,6 +21,17 @@ export default async function ReturnsPage() {
             Every Custom Drip Chennai tee is printed specifically for your order, so we&apos;re
             unable to accept returns for a change of mind.
           </p>
+        </section>
+
+        <section>
+          <h2 className="mb-1 text-base font-semibold text-foreground">Refunds</h2>
+          {settings.cod_enabled && (
+            <p className="mb-2">
+              For Cash on Delivery orders, the amount paid online when you order (the COD charge and the advance) is
+              non-refundable, including if the order is cancelled or the parcel is refused at delivery.
+            </p>
+          )}
+          <p>Approved refunds go back to your original payment method, usually within 5–7 business days.</p>
         </section>
 
         <section>

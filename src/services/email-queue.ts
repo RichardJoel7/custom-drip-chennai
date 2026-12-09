@@ -5,13 +5,11 @@ import { getEmailTransporter } from "@/lib/email/gmail";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 import { isStaging } from "@/lib/utils/app-env";
-import {
-  deliverOrderEmail,
-  NOTIFIABLE_ORDER_COLUMNS,
-  type NotifiableOrder,
-  type OrderEmailKind,
-} from "@/services/notifications";
+import { deliverOrderEmail, type NotifiableOrder, type OrderEmailKind } from "@/services/notifications";
 import type { OrderStatus, PaymentStatus } from "@/types";
+
+// "*" so the Cash on Delivery columns (0023) come along once they exist, without breaking before.
+const ORDER_FOR_EMAIL = "*";
 
 // Customer emails go into the email_queue table (0022) and are sent from there one at a time, a
 // few seconds apart, with a daily cap — so a bulk "mark shipped" can't flood the shop's Gmail.
@@ -131,7 +129,7 @@ async function drain() {
 
     const { data } = await supabase
       .from("orders")
-      .select(`${NOTIFIABLE_ORDER_COLUMNS}, payment_status, order_status`)
+      .select(ORDER_FOR_EMAIL)
       .eq("id", job.order_id)
       .maybeSingle();
     const order = data as QueueOrder | null;
@@ -254,7 +252,7 @@ async function sendWithoutQueue(kind: OrderEmailKind, orderIds: string[]) {
   const transporter = getEmailTransporter();
   if (!transporter) return;
   const supabase = createAdminClient();
-  const { data } = await supabase.from("orders").select(NOTIFIABLE_ORDER_COLUMNS).in("id", orderIds);
+  const { data } = await supabase.from("orders").select(ORDER_FOR_EMAIL).in("id", orderIds);
   const orders = (data ?? []) as NotifiableOrder[];
   for (const [index, order] of orders.entries()) {
     if (index > 0) await sleep(SEND_GAP_MS);

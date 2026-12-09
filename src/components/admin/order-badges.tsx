@@ -1,8 +1,15 @@
 import { Badge } from "@/components/ui/badge";
-import { ORDER_STATUS_LABELS, PAYMENT_STATUS_LABELS, type OrderStatus, type PaymentStatus } from "@/types";
+import { ORDER_STATUS_LABELS, PAYMENT_STATUS_LABELS, type OrderStatus, type PaymentStatus, type PaymentType } from "@/types";
 
 export function PaymentBadge({ status }: { status: PaymentStatus }) {
-  const tone = status === "paid" ? "success" : status === "rejected" || status === "failed" ? "danger" : "warning";
+  const tone =
+    status === "paid"
+      ? "success"
+      : status === "rejected" || status === "failed"
+        ? "danger"
+        : status === "refunded"
+          ? "neutral"
+          : "warning";
   return <Badge tone={tone}>{PAYMENT_STATUS_LABELS[status]}</Badge>;
 }
 
@@ -20,4 +27,13 @@ export function OrderStatusBadge({ status }: { status: OrderStatus }) {
     default:
       return <Badge tone="neutral">{ORDER_STATUS_LABELS[status]}</Badge>;
   }
+}
+
+/** Cash on Delivery stands out (outlined); prepaid, the usual case, stays quiet. */
+export function PaymentTypeBadge({ type }: { type: PaymentType | undefined }) {
+  return type === "cod" ? (
+    <Badge className="border border-foreground! bg-background px-2 py-0.5">COD</Badge>
+  ) : (
+    <Badge className="px-2 py-0.5">Prepaid</Badge>
+  );
 }

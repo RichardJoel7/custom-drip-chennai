@@ -14,7 +14,7 @@ const link = "font-semibold text-foreground underline underline-offset-4";
 
 export default function TermsPage() {
   return (
-    <PolicyPage title="TERMS & CONDITIONS" updated="8 December 2026">
+    <PolicyPage title="TERMS & CONDITIONS" updated="9 December 2026">
       <p>
         {SITE_NAME} is a brand of {BUSINESS_NAME} (&ldquo;we&rdquo;, &ldquo;us&rdquo;). These terms apply when you use
         this website or buy from us. By placing an order you agree to them.
@@ -46,6 +46,14 @@ export default function TermsPage() {
           your payment is received — straight away when you pay online through Cashfree Payments, or once we&apos;ve
           verified a UPI transfer. An online order that isn&apos;t paid within 30 minutes is cancelled. If we can&apos;t
           make an item, we&apos;ll contact you and refund any amount paid.
+        </p>
+      </PolicySection>
+
+      <PolicySection title="Refunds">
+        <p>
+          For Cash on Delivery orders, the amount paid online when you order (the COD charge and the advance) is
+          non-refundable, including if the order is cancelled or the parcel is refused at delivery. Approved refunds go
+          back to your original payment method, usually within 5–7 business days.
         </p>
       </PolicySection>
 
