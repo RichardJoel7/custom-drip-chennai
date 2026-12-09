@@ -56,7 +56,11 @@ export function PaymentVerificationPanel({
         </div>
       ) : (
         <p className="mt-4 text-sm font-semibold uppercase">
-          {paymentStatus === "paid" ? "✓ Payment Verified" : "✕ Payment Rejected"}
+          {paymentStatus === "paid"
+            ? "✓ Payment Verified"
+            : paymentStatus === "refunded"
+              ? "↩ Paid, then refunded"
+              : "✕ Payment Rejected"}
         </p>
       )}
 

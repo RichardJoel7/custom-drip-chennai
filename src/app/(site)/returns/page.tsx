@@ -1,9 +1,10 @@
 import type { Metadata } from "next";
+import { PREPAID_CANCEL_HOURS } from "@/lib/payments/refunds";
 import { getSettings } from "@/services/settings";
 
 export const metadata: Metadata = {
   title: "Returns & Exchange",
-  description: "Returns and exchange policy for Custom Drip Chennai.",
+  description: "Returns, exchange, cancellation and refund policy for Custom Drip Chennai.",
   alternates: { canonical: "/returns" },
 };
 
@@ -21,6 +22,22 @@ export default async function ReturnsPage() {
             Every Custom Drip Chennai tee is printed specifically for your order, so we&apos;re
             unable to accept returns for a change of mind.
           </p>
+        </section>
+
+        <section>
+          <h2 className="mb-1 text-base font-semibold text-foreground">Cancellations & Refunds</h2>
+          <p>
+            You can cancel a prepaid order within {PREPAID_CANCEL_HOURS} hours of placing it for a full refund —
+            message us on Instagram with your order number. After {PREPAID_CANCEL_HOURS} hours your tee goes into
+            production, so the order can&apos;t be cancelled.
+          </p>
+          {settings.cod_enabled && (
+            <p className="mt-2">
+              For Cash on Delivery orders, the amount paid online when you order (the COD charge and the advance) is
+              non-refundable, including if the order is cancelled or the parcel is refused at delivery.
+            </p>
+          )}
+          <p className="mt-2">Refunds go back to your original payment method, usually within 5–7 business days.</p>
         </section>
 
         <section>

@@ -4,8 +4,9 @@ import { redirect } from "next/navigation";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 import { getOrdersForCustomer } from "@/services/orders";
 import { dueOnDelivery, isCodOrder } from "@/lib/payments/cod";
+import { customerPaymentLabel } from "@/lib/payments/refunds";
 import { formatDate, formatPrice } from "@/lib/utils/format";
-import { ORDER_STATUS_LABELS, PAYMENT_STATUS_LABELS } from "@/types";
+import { ORDER_STATUS_LABELS } from "@/types";
 
 export const metadata: Metadata = { title: "My Orders", robots: { index: false } };
 
@@ -55,12 +56,12 @@ export default async function MyOrdersPage() {
                   {order.order_items.length} item{order.order_items.length > 1 ? "s" : ""} · {formatPrice(order.total)}
                   {codDue && <> · {formatPrice(dueOnDelivery(order))} to pay on delivery</>}
                 </p>
-                <div className="mt-3 flex items-center gap-2">
+                <div className="mt-3 flex flex-wrap items-center gap-2">
                   <span className="rounded-full bg-muted px-2.5 py-1 text-xs font-semibold uppercase tracking-wide">
                     {ORDER_STATUS_LABELS[order.order_status]}
                   </span>
                   <span className="rounded-full bg-muted px-2.5 py-1 text-xs font-semibold uppercase tracking-wide">
-                    {codDue ? "Advance Paid" : PAYMENT_STATUS_LABELS[order.payment_status]}
+                    {customerPaymentLabel(order)}
                   </span>
                   {isCodOrder(order) && (
                     <span className="rounded-full bg-muted px-2.5 py-1 text-xs font-semibold uppercase tracking-wide">

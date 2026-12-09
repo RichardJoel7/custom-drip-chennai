@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { redirect } from "next/navigation";
 import { TrackPurchase } from "@/components/analytics/track-events";
 import { ClearOrderedItems, RefreshWhilePending, RetryPaymentButton } from "@/components/checkout/payment-return";
 import { YouMayLike } from "@/components/products/you-may-like";
@@ -47,6 +48,11 @@ export default async function OrderSuccessPage({
         </LinkButton>
       </div>
     );
+  }
+
+  // A paid order cancelled since (refunded, or a COD advance kept): its tracking page says so.
+  if (found.order_status === "cancelled" && (found.payment_status === "paid" || found.payment_status === "refunded")) {
+    redirect(`/track/${found.tracking_token}`);
   }
 
   // Coming back from Cashfree: ask Cashfree how the payment went before showing anything.

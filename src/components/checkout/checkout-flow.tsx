@@ -17,6 +17,7 @@ import { describePrints, printDisplayName } from "@/lib/custom/pricing";
 import { canonicalLocation } from "@/lib/data/india-locations";
 import { openCashfreeCheckout } from "@/lib/payments/cashfree-checkout";
 import { codTerms, type CodTerms } from "@/lib/payments/cod";
+import { PREPAID_CANCEL_HOURS } from "@/lib/payments/refunds";
 import { formatPrice } from "@/lib/utils/format";
 import { calculateShipping } from "@/lib/utils/shipping";
 import {
@@ -587,6 +588,18 @@ export function CheckoutFlow({
           {submitError && <p className="text-sm text-danger">{submitError}</p>}
 
           <div className="space-y-2">
+            <p className="text-center text-xs text-muted-foreground">
+              {cod ? (
+                <>
+                  By paying, you agree that the <b className="text-foreground">{formatPrice(payNow)} advance is non-refundable</b>,
+                  even if the order is cancelled or the parcel is refused.
+                </>
+              ) : (
+                <>
+                  Changed your mind? Cancel within {PREPAID_CANCEL_HOURS} hours of ordering for a full refund.
+                </>
+              )}
+            </p>
             {onlinePayment ? (
               <Button size="lg" className="w-full" disabled={submitting} onClick={handlePayOnline}>
                 {submitting
@@ -788,7 +801,8 @@ function PaymentTypeChooser({
             <span className="font-bold">{formatPrice(prepaidTotal)}</span>
           </span>
           <span className="mt-0.5 block text-sm text-muted-foreground">
-            Pay online now with UPI, card, net banking or wallet. No extra charges.
+            Pay online now with UPI, card, net banking or wallet. No extra charges, and free cancellation within{" "}
+            {PREPAID_CANCEL_HOURS} hours.
           </span>
         </span>
       </label>
@@ -818,11 +832,10 @@ function PaymentTypeChooser({
                 Pay <b className="text-foreground">{formatPrice(cod.payNow)}</b> now to confirm, and{" "}
                 <b className="text-foreground">{formatPrice(cod.onDelivery)}</b> when it&apos;s delivered.
               </span>
-              {cod.fee > 0 && (
-                <span className="mt-0.5 block text-xs text-muted-foreground">
-                  Includes a {formatPrice(cod.fee)} COD charge.
-                </span>
-              )}
+              <span className="mt-0.5 block text-xs text-muted-foreground">
+                {cod.fee > 0 && <>Includes a {formatPrice(cod.fee)} COD charge. </>}
+                The {formatPrice(cod.payNow)} advance is non-refundable.
+              </span>
             </>
           )}
         </span>

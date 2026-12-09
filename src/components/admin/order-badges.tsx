@@ -2,7 +2,14 @@ import { Badge } from "@/components/ui/badge";
 import { ORDER_STATUS_LABELS, PAYMENT_STATUS_LABELS, type OrderStatus, type PaymentStatus, type PaymentType } from "@/types";
 
 export function PaymentBadge({ status }: { status: PaymentStatus }) {
-  const tone = status === "paid" ? "success" : status === "rejected" || status === "failed" ? "danger" : "warning";
+  const tone =
+    status === "paid"
+      ? "success"
+      : status === "rejected" || status === "failed"
+        ? "danger"
+        : status === "refunded"
+          ? "neutral"
+          : "warning";
   return <Badge tone={tone}>{PAYMENT_STATUS_LABELS[status]}</Badge>;
 }
 

@@ -6,8 +6,10 @@ import { OrderStatusSelect } from "@/components/admin/order-status-select";
 import { customDetailsOf } from "@/lib/custom/order-item";
 import { OnlinePaymentPanel } from "@/components/admin/online-payment-panel";
 import { PaymentVerificationPanel } from "@/components/admin/payment-verification-panel";
+import { RefundPanel } from "@/components/admin/refund-panel";
 import { ShipmentForm } from "@/components/admin/shipment-form";
 import { dueOnDelivery, isCodOrder, paidOnlineAmount } from "@/lib/payments/cod";
+import { cancelDeadline, PREPAID_CANCEL_HOURS } from "@/lib/payments/refunds";
 import { formatDateTime, formatPrice } from "@/lib/utils/format";
 import { requireAdmin } from "@/lib/supabase/require-admin";
 import { getOrderByIdForAdmin } from "@/services/orders";
@@ -28,6 +30,18 @@ export default async function AdminOrderDetailPage({
 
   const cod = isCodOrder(order);
   const codFee = Number(order.cod_fee ?? 0);
+  const paidOnline = formatPrice(paidOnlineAmount(order));
+  const cancelled = order.order_status === "cancelled";
+  const refunded = order.payment_status === "refunded";
+
+  // What cancelling does to the money: prepaid is owed back, a COD advance is kept.
+  const cancelWarning =
+    order.payment_status === "paid" && !cancelled
+      ? cod
+        ? `Cancel ${order.order_number}? The ${paidOnline} COD advance is non-refundable, so only that stays in revenue.`
+        : `Cancel ${order.order_number}? It stops counting as revenue. Refund ${paidOnline} to the customer, then click "Mark as Refunded".`
+      : undefined;
+  const cancelWindow = cancelWindowNote(order);
 
   return (
     <div className="max-w-xl">
@@ -60,7 +74,17 @@ export default async function AdminOrderDetailPage({
           />
         )}
 
-        {cod && <CodPanel order={order} />}
+        {cancelled && (order.payment_status === "paid" || refunded) && (
+          <RefundPanel
+            orderId={order.id}
+            state={refunded ? "refunded" : cod ? "kept" : "due"}
+            amount={paidOnlineAmount(order)}
+            online={order.payment_method === "cashfree"}
+            refundedAt={order.refunded_at ?? null}
+          />
+        )}
+
+        {cod && !cancelled && <CodPanel order={order} />}
 
         <div className="border border-border p-4">
           <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Customer</p>
@@ -142,17 +166,25 @@ export default async function AdminOrderDetailPage({
                   <span className="text-muted-foreground">Paid online (advance)</span>
                   <span>{formatPrice(paidOnlineAmount(order))}</span>
                 </div>
-                <div className="flex justify-between font-semibold">
-                  <span>Collect on delivery</span>
-                  <span>{formatPrice(dueOnDelivery(order))}</span>
-                </div>
+                {!cancelled && (
+                  <div className="flex justify-between font-semibold">
+                    <span>Collect on delivery</span>
+                    <span>{formatPrice(dueOnDelivery(order))}</span>
+                  </div>
+                )}
               </>
             )}
           </div>
         </div>
 
         <div className="border border-border p-4">
-          <OrderStatusSelect orderId={order.id} currentStatus={order.order_status} />
+          <OrderStatusSelect
+            orderId={order.id}
+            currentStatus={order.order_status}
+            cancelWarning={cancelWarning}
+            lockedReason={refunded ? "This order was refunded, so it stays cancelled." : undefined}
+          />
+          {cancelWindow && <p className="mt-2 text-xs font-semibold">{cancelWindow}</p>}
         </div>
 
         <ShipmentForm
@@ -174,6 +206,16 @@ export default async function AdminOrderDetailPage({
       </div>
     </div>
   );
+}
+
+/** A paid prepaid order not shipped yet: whether the customer can still cancel it for a full refund. */
+function cancelWindowNote(order: OrderWithItems): string | null {
+  if (isCodOrder(order) || order.payment_status !== "paid") return null;
+  if (order.order_status !== "new" && order.order_status !== "payment_confirmed") return null;
+  const deadline = cancelDeadline(order);
+  return deadline.getTime() > Date.now()
+    ? `The customer can cancel for a full refund until ${formatDateTime(deadline.toISOString())}.`
+    : `The ${PREPAID_CANCEL_HOURS}-hour free-cancellation window closed ${formatDateTime(deadline.toISOString())}.`;
 }
 
 /** Cash on Delivery: what the courier (Shiprocket) collects, and where the order stands. */

@@ -27,7 +27,7 @@ const COD_COLUMNS = "payment_type, cod_amount";
 export const ORDER_STATUS_FILTERS: OrderStatus[] = ["new", "payment_confirmed", "shipped", "delivered", "cancelled"];
 
 /** "failed" covers both ways a payment can fail: the online one that never happened, and a rejected UPI. */
-export const PAYMENT_FILTERS = ["paid", "pending_verification", "awaiting_payment", "failed"] as const;
+export const PAYMENT_FILTERS = ["paid", "pending_verification", "awaiting_payment", "failed", "refunded"] as const;
 export type PaymentFilter = (typeof PAYMENT_FILTERS)[number];
 
 export const PAYMENT_TYPE_FILTERS: PaymentType[] = ["prepaid", "cod"];

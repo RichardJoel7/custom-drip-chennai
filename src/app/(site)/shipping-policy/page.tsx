@@ -32,8 +32,9 @@ export default async function ShippingPolicyPage() {
               made just for you. A COD charge of {formatPrice(Number(settings.cod_fee ?? 0))} is added to COD orders.
               To confirm a COD order, you pay{" "}
               {formatPrice(Math.max(Number(settings.cod_fee ?? 0) + Number(settings.cod_advance ?? 0), 1))} online
-              when you place it (the COD charge plus an advance towards your order). You pay the rest to the delivery
-              partner when your order arrives. Prepaid orders have no extra charges.
+              when you place it (the COD charge plus an advance towards your order). This amount is non-refundable,
+              including if the order is cancelled or the parcel is refused at delivery. You pay the rest to the
+              delivery partner when your order arrives. Prepaid orders have no extra charges.
             </p>
           </section>
         )}

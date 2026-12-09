@@ -12,6 +12,7 @@ const STATUS_TEXT: Partial<Record<PaymentStatus, string>> = {
   paid: "✓ Paid online — confirmed by Cashfree",
   awaiting_payment: "Waiting for the customer to pay online",
   failed: "✕ Not paid in time — order cancelled, stock put back",
+  refunded: "↩ Paid online, then refunded",
 };
 
 /** An order paid through Cashfree: nothing to verify by hand, just what Cashfree reported. */
@@ -55,7 +56,7 @@ export function OnlinePaymentPanel({
       </p>
       <p className="mt-1 text-sm font-semibold uppercase">{STATUS_TEXT[paymentStatus] ?? paymentStatus}</p>
 
-      {paymentStatus === "paid" && (
+      {(paymentStatus === "paid" || paymentStatus === "refunded") && (
         <dl className="mt-3 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
           <dt className="text-muted-foreground">Amount</dt>
           <dd className="font-semibold">{formatPrice(amount)}</dd>

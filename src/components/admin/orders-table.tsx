@@ -9,7 +9,7 @@ import {
   type BulkUpdateResult,
 } from "@/app/admin/(dashboard)/orders/actions";
 import { OrderStatusBadge, PaymentBadge, PaymentTypeBadge } from "@/components/admin/order-badges";
-import { dueOnDelivery } from "@/lib/payments/cod";
+import { dueOnDelivery, isCodOrder } from "@/lib/payments/cod";
 import { cn } from "@/lib/utils/cn";
 import { formatDate, formatPrice } from "@/lib/utils/format";
 import type { AdminOrderRow } from "@/services/orders";
@@ -55,8 +55,21 @@ function confirmText(status: BulkOrderStatus, picked: AdminOrderRow[]) {
       return `Mark ${count} as Delivered? Customers aren't emailed.${skipNote}`;
     case "payment_confirmed":
       return `Move ${count} back to Payment Confirmed (still to ship)? Customers aren't emailed.${skipNote}`;
-    case "cancelled":
-      return `Cancel ${count}? Customers aren't emailed, so let them know yourself.`;
+    case "cancelled": {
+      // What happens to money already paid: prepaid is owed back, a COD advance is kept.
+      const paid = picked.filter((order) => order.payment_status === "paid" && order.order_status !== "cancelled");
+      const owed = paid.filter((order) => !isCodOrder(order)).length;
+      const kept = paid.length - owed;
+      const refunds =
+        owed > 0
+          ? ` ${plural(owed, "paid prepaid order")} will need refunding: refund, then mark each Refunded on its page.`
+          : "";
+      const advances =
+        kept > 0
+          ? ` ${plural(kept, "COD order")} ${kept === 1 ? "keeps" : "keep"} only the non-refundable advance as revenue.`
+          : "";
+      return `Cancel ${count}? Customers aren't emailed, so let them know yourself.${refunds}${advances}`;
+    }
   }
 }
 

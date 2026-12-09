@@ -3,8 +3,9 @@
 
 // pending_verification: a manual UPI payment for the team to check; awaiting_payment: an
 // online (Cashfree) order the customer hasn't paid yet; failed: that online payment never
-// happened, so the order was cancelled and its stock put back (0018).
-export type PaymentStatus = "pending_verification" | "awaiting_payment" | "paid" | "rejected" | "failed";
+// happened, so the order was cancelled and its stock put back (0018); refunded: a cancelled order
+// whose money went back to the customer (0024).
+export type PaymentStatus = "pending_verification" | "awaiting_payment" | "paid" | "rejected" | "failed" | "refunded";
 
 /** upi_manual: the shop's UPI QR plus a typed transaction ID; cashfree: paid online (0018). */
 export type PaymentMethod = "upi_manual" | "cashfree";
@@ -37,6 +38,7 @@ export const PAYMENT_STATUS_LABELS: Record<PaymentStatus, string> = {
   paid: "Paid",
   rejected: "Rejected",
   failed: "Payment Failed",
+  refunded: "Refunded",
 };
 
 export interface ProductImage {
@@ -161,6 +163,8 @@ export interface Order {
   cod_fee?: number;
   /** What the courier collects on delivery; what's paid online is `total - cod_amount`. */
   cod_amount?: number;
+  /** When a cancelled order was marked refunded; absent before 0024_refunds.sql. */
+  refunded_at?: string | null;
   created_at: string;
   updated_at: string;
 }

@@ -13,6 +13,13 @@ export async function updateOrderStatus(
   status: OrderStatus
 ): Promise<{ error?: string }> {
   const { supabase } = await requireAdmin();
+
+  // The money's gone back: a refunded order can't go ahead again.
+  if (status !== "cancelled") {
+    const { data: current } = await supabase.from("orders").select("payment_status").eq("id", orderId).maybeSingle();
+    if (current?.payment_status === "refunded") return { error: "This order was refunded, so it stays cancelled." };
+  }
+
   const { error } = await supabase.from("orders").update({ order_status: status }).eq("id", orderId);
 
   if (error) return { error: GENERIC_ERROR };
@@ -73,6 +80,42 @@ export async function rejectPayment(orderId: string): Promise<{ error?: string }
 
   revalidatePath("/admin/orders");
   revalidatePath(`/admin/orders/${orderId}`);
+  return {};
+}
+
+/**
+ * A cancelled order whose money has gone back to the customer (from the Cashfree dashboard, or by
+ * UPI). It stops counting as revenue. Only cancelled, paid orders can be marked refunded.
+ */
+export async function markOrderRefunded(orderId: string): Promise<{ error?: string }> {
+  const { supabase } = await requireAdmin();
+
+  const { data: order } = await supabase
+    .from("orders")
+    .select("payment_status, order_status")
+    .eq("id", orderId)
+    .maybeSingle();
+  if (!order) return { error: GENERIC_ERROR };
+  if (order.payment_status === "refunded") return {};
+  if (order.order_status !== "cancelled") return { error: "Cancel the order first, then mark it refunded." };
+  if (order.payment_status !== "paid") return { error: "Only a paid order can be refunded." };
+
+  const { error } = await supabase
+    .from("orders")
+    .update({ payment_status: "refunded", refunded_at: new Date().toISOString() })
+    .eq("id", orderId)
+    .eq("payment_status", "paid")
+    .eq("order_status", "cancelled");
+
+  if (error) {
+    // 23514: 'refunded' isn't allowed yet; PGRST204 / 42703: no refunded_at column yet
+    if (["23514", "PGRST204", "42703"].includes(error.code)) {
+      return { error: "Run 0024_refunds.sql in the Supabase SQL Editor first." };
+    }
+    return { error: GENERIC_ERROR };
+  }
+
+  revalidatePath("/admin", "layout");
   return {};
 }
 

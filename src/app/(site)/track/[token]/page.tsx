@@ -6,8 +6,8 @@ import { mockupFromSnapshot } from "@/lib/custom/mockup";
 import { OrderTimeline } from "@/components/track/order-timeline";
 import { customDetailsOf, orderItemVariantLabel, placementsOf } from "@/lib/custom/order-item";
 import { dueOnDelivery, isCodOrder, paidOnlineAmount } from "@/lib/payments/cod";
+import { customerPaymentLabel } from "@/lib/payments/refunds";
 import { formatDate, formatPrice } from "@/lib/utils/format";
-import { PAYMENT_STATUS_LABELS } from "@/types";
 import { getOrderByTrackingToken } from "@/services/orders";
 import { getSettings } from "@/services/settings";
 
@@ -26,12 +26,7 @@ export default async function TrackOrderPage({
   // Cash on Delivery: the advance is paid online, the rest when the parcel arrives
   const cod = isCodOrder(order);
   const delivered = order.order_status === "delivered";
-  const paymentStatus =
-    cod && order.payment_status === "paid"
-      ? delivered
-        ? "Paid"
-        : "Advance paid"
-      : PAYMENT_STATUS_LABELS[order.payment_status];
+  const paymentStatus = customerPaymentLabel(order);
 
   const trackingUrl = order.courier_tracking_number
     ? `https://www.google.com/search?q=${encodeURIComponent(

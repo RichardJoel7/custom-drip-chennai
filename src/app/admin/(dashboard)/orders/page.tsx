@@ -28,6 +28,7 @@ const PAYMENT_FILTER_LABELS: Record<PaymentFilter, string> = {
   pending_verification: "Pending verification",
   awaiting_payment: "Awaiting payment",
   failed: "Failed / rejected",
+  refunded: "Refunded",
 };
 
 const PAYMENT_TYPE_LABELS: Record<PaymentType, string> = {

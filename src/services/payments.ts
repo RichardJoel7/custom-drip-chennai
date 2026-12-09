@@ -112,7 +112,10 @@ export async function syncOnlinePayment(orderId: string): Promise<OnlinePaymentS
   const { data } = await supabase.from("orders").select(PAYMENT_ROW).eq("id", orderId).maybeSingle();
   const order = data as PaymentRow | null;
   if (!order || order.payment_method !== "cashfree") return null;
-  if (order.payment_status === "paid") return { state: "paid", method: order.gateway_payment_method };
+  // refunded (0024): it was paid, then the money went back — nothing to ask Cashfree
+  if (order.payment_status === "paid" || order.payment_status === "refunded") {
+    return { state: "paid", method: order.gateway_payment_method };
+  }
   if (order.payment_status !== "awaiting_payment") return { state: "failed" };
 
   const config = cashfreeConfig();
