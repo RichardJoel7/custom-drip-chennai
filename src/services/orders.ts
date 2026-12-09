@@ -8,27 +8,44 @@ export const ADMIN_ORDERS_PAGE_SIZE = 50;
 
 export type AdminOrderRow = Pick<
   Order,
-  "id" | "order_number" | "full_name" | "created_at" | "total" | "payment_status" | "order_status"
+  "id" | "order_number" | "full_name" | "city" | "created_at" | "total" | "payment_status" | "order_status"
 >;
 
+export const ORDER_STATUS_FILTERS: OrderStatus[] = ["new", "payment_confirmed", "shipped", "delivered", "cancelled"];
+
+/** "failed" covers both ways a payment can fail: the online one that never happened, and a rejected UPI. */
+export const PAYMENT_FILTERS = ["paid", "pending_verification", "awaiting_payment", "failed"] as const;
+export type PaymentFilter = (typeof PAYMENT_FILTERS)[number];
+
+export interface AdminOrderFilters {
+  search: string;
+  status: OrderStatus | null;
+  payment: PaymentFilter | null;
+}
+
 /**
- * Admin-only (RLS is_admin()): one page of orders, newest first, optionally only those whose
- * order number, name, mobile or email contains `search`. Just the list columns, not the items.
+ * Admin-only (RLS is_admin()): one page of orders, newest first, optionally only those with an
+ * order status / payment status, or whose order number, name, mobile or email contains the
+ * search. Just the list columns, not the items.
  */
 export async function getOrdersPageForAdmin(
   page: number,
-  search: string
+  filters: AdminOrderFilters
 ): Promise<{ orders: AdminOrderRow[]; total: number }> {
   const supabase = await createServerSupabaseClient();
   const from = (page - 1) * ADMIN_ORDERS_PAGE_SIZE;
   let query = supabase
     .from("orders")
-    .select("id, order_number, full_name, created_at, total, payment_status, order_status", { count: "exact" })
+    .select("id, order_number, full_name, city, created_at, total, payment_status, order_status", { count: "exact" })
     .order("created_at", { ascending: false })
     .range(from, from + ADMIN_ORDERS_PAGE_SIZE - 1);
 
+  if (filters.status) query = query.eq("order_status", filters.status);
+  if (filters.payment === "failed") query = query.in("payment_status", ["failed", "rejected"]);
+  else if (filters.payment) query = query.eq("payment_status", filters.payment);
+
   // Letters, digits and the few symbols in phone numbers/emails; quoted for PostgREST's or().
-  const term = search.replace(/[^\p{L}\p{N}@.+\- ]/gu, "").trim();
+  const term = filters.search.replace(/[^\p{L}\p{N}@.+\- ]/gu, "").trim();
   if (term) {
     query = query.or(
       ["order_number", "full_name", "mobile_number", "email"].map((column) => `${column}.ilike."*${term}*"`).join(",")
@@ -38,6 +55,21 @@ export async function getOrdersPageForAdmin(
   const { data, count, error } = await query;
   if (error || !data) return { orders: [], total: count ?? 0 };
   return { orders: data as AdminOrderRow[], total: count ?? 0 };
+}
+
+/** How many orders have each order status (for the Orders page's filter tabs). */
+export async function getOrderStatusCounts(): Promise<Record<OrderStatus | "all", number>> {
+  const supabase = await createServerSupabaseClient();
+  const head = () => supabase.from("orders").select("id", { count: "exact", head: true });
+  const [all, ...byStatus] = await Promise.all([
+    head(),
+    ...ORDER_STATUS_FILTERS.map((status) => head().eq("order_status", status)),
+  ]);
+  const counts = { all: all.count ?? 0 } as Record<OrderStatus | "all", number>;
+  ORDER_STATUS_FILTERS.forEach((status, index) => {
+    counts[status] = byStatus[index].count ?? 0;
+  });
+  return counts;
 }
 
 /** Admin-only: relies on RLS (is_admin()) via the session-bound server client. */

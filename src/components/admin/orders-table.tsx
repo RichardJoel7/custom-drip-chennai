@@ -1,0 +1,297 @@
+"use client";
+
+import { useState, useTransition } from "react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import {
+  bulkUpdateOrderStatus,
+  type BulkOrderStatus,
+  type BulkUpdateResult,
+} from "@/app/admin/(dashboard)/orders/actions";
+import { OrderStatusBadge, PaymentBadge } from "@/components/admin/order-badges";
+import { cn } from "@/lib/utils/cn";
+import { formatDate, formatPrice } from "@/lib/utils/format";
+import type { AdminOrderRow } from "@/services/orders";
+
+const BULK_ACTIONS: { status: BulkOrderStatus; label: string }[] = [
+  { status: "shipped", label: "Shipped" },
+  { status: "delivered", label: "Delivered" },
+  { status: "payment_confirmed", label: "Payment Confirmed" },
+  { status: "cancelled", label: "Cancelled" },
+];
+
+const COLUMNS = "sm:grid-cols-[minmax(0,1.1fr)_minmax(0,1.5fr)_minmax(0,0.9fr)_minmax(0,0.6fr)_minmax(0,1.1fr)_minmax(0,1.1fr)]";
+
+function plural(count: number, word: string) {
+  return `${count} ${count === 1 ? word : `${word}s`}`;
+}
+
+/** Shipped / Delivered / Payment Confirmed only apply to paid orders that aren't cancelled. */
+function canMove(order: AdminOrderRow, status: BulkOrderStatus) {
+  return status === "cancelled" || (order.payment_status === "paid" && order.order_status !== "cancelled");
+}
+
+function confirmText(status: BulkOrderStatus, picked: AdminOrderRow[]) {
+  const count = plural(picked.length, "order");
+  const skipped = picked.filter((order) => !canMove(order, status)).length;
+  if (skipped === picked.length) {
+    return `None of these can be changed: ${picked.length === 1 ? "it isn't" : "they aren't"} paid yet, or ${picked.length === 1 ? "it's" : "they're"} cancelled. Confirm the payment on an order first.`;
+  }
+  const skipNote = skipped > 0 ? ` ${plural(skipped, "order")} not paid yet or cancelled will be skipped.` : "";
+  switch (status) {
+    case "shipped":
+      return `Mark ${count} as Shipped? Each customer gets a shipping email with their tracking link, sent one by one. Add courier and tracking numbers on an order first if you want them in its email.${skipNote}`;
+    case "delivered":
+      return `Mark ${count} as Delivered? Customers aren't emailed.${skipNote}`;
+    case "payment_confirmed":
+      return `Move ${count} back to Payment Confirmed (still to ship)? Customers aren't emailed.${skipNote}`;
+    case "cancelled":
+      return `Cancel ${count}? Customers aren't emailed, so let them know yourself.`;
+  }
+}
+
+function resultText(result: BulkUpdateResult, label: string) {
+  const parts = [`${plural(result.updated, "order")} marked ${label}.`];
+  if (result.unchanged > 0) parts.push(`${result.unchanged} already ${result.unchanged === 1 ? "was" : "were"}.`);
+  if (result.skipped > 0) parts.push(`${result.skipped} skipped (not paid yet or cancelled).`);
+  if (result.emailsQueued > 0) {
+    parts.push(`${plural(result.emailsQueued, "shipping email")} queued; they go out one every few seconds.`);
+  }
+  return parts.join(" ");
+}
+
+/** The Orders list: tick orders, then change their status together. */
+export function OrdersTable({ orders }: { orders: AdminOrderRow[] }) {
+  const router = useRouter();
+  const [selected, setSelected] = useState<Set<string>>(() => new Set());
+  const [confirming, setConfirming] = useState<BulkOrderStatus | null>(null);
+  const [message, setMessage] = useState<{ tone: "ok" | "error"; text: string } | null>(null);
+  const [isPending, startTransition] = useTransition();
+
+  // Orders that left this page (refresh, filter) drop out of the selection on their own.
+  const picked = orders.filter((order) => selected.has(order.id));
+  const allPicked = orders.length > 0 && picked.length === orders.length;
+  const confirmingAction = BULK_ACTIONS.find((action) => action.status === confirming);
+
+  function toggle(id: string) {
+    setConfirming(null);
+    setSelected((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }
+
+  function toggleAll() {
+    setConfirming(null);
+    setSelected(allPicked ? new Set() : new Set(orders.map((order) => order.id)));
+  }
+
+  function clear() {
+    setConfirming(null);
+    setSelected(new Set());
+  }
+
+  function apply(status: BulkOrderStatus, label: string) {
+    const ids = picked.map((order) => order.id);
+    setMessage(null);
+    startTransition(async () => {
+      const result = await bulkUpdateOrderStatus(ids, status);
+      if (result.error) {
+        setMessage({ tone: "error", text: result.error });
+        return;
+      }
+      setMessage({ tone: "ok", text: resultText(result, label) });
+      setSelected(new Set());
+      setConfirming(null);
+      router.refresh();
+    });
+  }
+
+  return (
+    <div className={cn(picked.length > 0 && "pb-44 lg:pb-32")}>
+      {message && (
+        <p
+          role="status"
+          className={cn(
+            "mt-4 rounded-xl px-4 py-3 text-sm",
+            message.tone === "ok" ? "bg-success/10 text-success" : "bg-danger/10 text-danger"
+          )}
+        >
+          {message.text}
+        </p>
+      )}
+
+      <div className="mt-4 overflow-hidden rounded-2xl border border-border">
+        <div className="flex items-center gap-3 border-b border-border bg-muted px-3 py-2 sm:px-4">
+          <label className="-m-2 flex flex-none cursor-pointer items-center p-2">
+            <input
+              type="checkbox"
+              checked={allPicked}
+              ref={(box) => {
+                if (box) box.indeterminate = picked.length > 0 && !allPicked;
+              }}
+              onChange={toggleAll}
+              aria-label="Select all orders on this page"
+              className="h-5 w-5 cursor-pointer accent-foreground"
+            />
+          </label>
+          <span className="text-xs font-semibold uppercase tracking-wide text-muted-foreground sm:hidden">
+            {picked.length > 0 ? `${picked.length} selected` : "Select all"}
+          </span>
+          <div
+            className={cn(
+              "hidden flex-1 gap-3 text-xs font-semibold uppercase tracking-wide text-muted-foreground sm:grid",
+              COLUMNS
+            )}
+          >
+            <span>Order</span>
+            <span>Customer</span>
+            <span>Date</span>
+            <span>Total</span>
+            <span>Payment</span>
+            <span>Status</span>
+          </div>
+        </div>
+
+        <ul className="divide-y divide-border">
+          {orders.map((order) => {
+            const isPicked = selected.has(order.id);
+            return (
+              <li
+                key={order.id}
+                className={cn(
+                  "flex items-center gap-3 px-3 transition-colors sm:px-4",
+                  isPicked ? "bg-accent/20" : "hover:bg-muted/70"
+                )}
+              >
+                <label className="-m-2 flex flex-none cursor-pointer items-center p-2">
+                  <input
+                    type="checkbox"
+                    checked={isPicked}
+                    onChange={() => toggle(order.id)}
+                    aria-label={`Select order ${order.order_number}`}
+                    className="h-5 w-5 cursor-pointer accent-foreground"
+                  />
+                </label>
+
+                <Link href={`/admin/orders/${order.id}`} className="min-w-0 flex-1 py-3.5">
+                  {/* phone */}
+                  <div className="sm:hidden">
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0">
+                        <p className="font-semibold">{order.order_number}</p>
+                        <p className="truncate text-sm text-muted-foreground">
+                          {order.full_name} · {formatDate(order.created_at)}
+                        </p>
+                      </div>
+                      <p className="flex-none font-semibold">{formatPrice(order.total)}</p>
+                    </div>
+                    <div className="mt-2 flex flex-wrap gap-1.5">
+                      <PaymentBadge status={order.payment_status} />
+                      <OrderStatusBadge status={order.order_status} />
+                    </div>
+                  </div>
+
+                  {/* tablet and up */}
+                  <div className={cn("hidden items-center gap-3 text-sm sm:grid", COLUMNS)}>
+                    <span className="truncate font-semibold">{order.order_number}</span>
+                    <span className="min-w-0">
+                      <span className="block truncate">{order.full_name}</span>
+                      {order.city && <span className="block truncate text-xs text-muted-foreground">{order.city}</span>}
+                    </span>
+                    <span className="text-muted-foreground">{formatDate(order.created_at)}</span>
+                    <span className="font-semibold">{formatPrice(order.total)}</span>
+                    <span>
+                      <PaymentBadge status={order.payment_status} />
+                    </span>
+                    <span>
+                      <OrderStatusBadge status={order.order_status} />
+                    </span>
+                  </div>
+                </Link>
+              </li>
+            );
+          })}
+        </ul>
+      </div>
+
+      {picked.length > 0 && (
+        <div className="pointer-events-none fixed inset-x-0 bottom-[4.75rem] z-50 px-3 lg:bottom-6 lg:left-56 lg:px-6">
+          <div
+            role="region"
+            aria-label="Change selected orders"
+            className="glass-menu pointer-events-auto mx-auto max-w-3xl rounded-2xl p-3 text-white sm:p-4"
+          >
+            {confirmingAction ? (
+              <div>
+                <p className="text-sm leading-relaxed text-white/90">{confirmText(confirmingAction.status, picked)}</p>
+                <div className="mt-3 flex flex-wrap justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setConfirming(null)}
+                    disabled={isPending}
+                    className="h-10 rounded-full px-4 text-xs font-semibold uppercase tracking-wide text-white/80 hover:bg-white/10 disabled:opacity-40"
+                  >
+                    Back
+                  </button>
+                  {picked.some((order) => canMove(order, confirmingAction.status)) && (
+                    <button
+                      type="button"
+                      onClick={() => apply(confirmingAction.status, confirmingAction.label)}
+                      disabled={isPending}
+                      className={cn(
+                        "h-10 rounded-full px-5 text-xs font-semibold uppercase tracking-wide disabled:opacity-60",
+                        confirmingAction.status === "cancelled"
+                          ? "bg-danger text-white"
+                          : "bg-accent text-accent-foreground"
+                      )}
+                    >
+                      {isPending
+                        ? "Updating…"
+                        : confirmingAction.status === "cancelled"
+                          ? `Yes, cancel ${plural(picked.length, "order")}`
+                          : `Yes, mark ${confirmingAction.label}`}
+                    </button>
+                  )}
+                </div>
+              </div>
+            ) : (
+              <div className="flex flex-wrap items-center gap-2">
+                <p className="mr-auto flex items-center gap-3 text-sm font-semibold">
+                  {picked.length} selected
+                  <button
+                    type="button"
+                    onClick={clear}
+                    className="text-xs font-semibold uppercase tracking-wide text-white/60 underline underline-offset-4 hover:text-white"
+                  >
+                    Clear
+                  </button>
+                </p>
+                <span className="hidden text-xs font-semibold uppercase tracking-wide text-white/50 sm:inline">
+                  Mark as
+                </span>
+                {BULK_ACTIONS.map((action) => (
+                  <button
+                    key={action.status}
+                    type="button"
+                    onClick={() => setConfirming(action.status)}
+                    className={cn(
+                      "h-9 rounded-full px-3.5 text-xs font-semibold uppercase tracking-wide transition-colors",
+                      action.status === "shipped"
+                        ? "bg-accent text-accent-foreground hover:opacity-90"
+                        : "bg-white/10 text-white hover:bg-white/20"
+                    )}
+                  >
+                    {action.label}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

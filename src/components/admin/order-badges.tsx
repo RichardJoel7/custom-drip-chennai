@@ -1,0 +1,23 @@
+import { Badge } from "@/components/ui/badge";
+import { ORDER_STATUS_LABELS, PAYMENT_STATUS_LABELS, type OrderStatus, type PaymentStatus } from "@/types";
+
+export function PaymentBadge({ status }: { status: PaymentStatus }) {
+  const tone = status === "paid" ? "success" : status === "rejected" || status === "failed" ? "danger" : "warning";
+  return <Badge tone={tone}>{PAYMENT_STATUS_LABELS[status]}</Badge>;
+}
+
+/** Lime = paid and waiting to ship, black = on its way, green = delivered. */
+export function OrderStatusBadge({ status }: { status: OrderStatus }) {
+  switch (status) {
+    case "payment_confirmed":
+      return <Badge tone="accent">{ORDER_STATUS_LABELS[status]}</Badge>;
+    case "shipped":
+      return <Badge className="bg-foreground text-background">{ORDER_STATUS_LABELS[status]}</Badge>;
+    case "delivered":
+      return <Badge tone="success">{ORDER_STATUS_LABELS[status]}</Badge>;
+    case "cancelled":
+      return <Badge tone="danger">{ORDER_STATUS_LABELS[status]}</Badge>;
+    default:
+      return <Badge tone="neutral">{ORDER_STATUS_LABELS[status]}</Badge>;
+  }
+}

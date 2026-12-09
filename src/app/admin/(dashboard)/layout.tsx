@@ -9,7 +9,8 @@ export default async function AdminDashboardLayout({ children }: LayoutProps<"/a
     <div className="flex min-h-screen">
       <AdminSidebarNav />
 
-      <div className="flex-1">
+      {/* min-w-0: a row that scrolls sideways (filter chips) mustn't widen the page on a phone */}
+      <div className="min-w-0 flex-1">
         <header className="flex h-14 items-center justify-between gap-4 border-b border-border px-4 sm:px-6">
           <p className="min-w-0 truncate font-display text-base tracking-wide sm:text-lg">
             <span className="sm:hidden">CUSTOM DRIP ADMIN</span>
