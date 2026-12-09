@@ -24,6 +24,20 @@ export default async function ShippingPolicyPage() {
           </p>
         </section>
 
+        {settings.cod_enabled && (
+          <section>
+            <h2 className="mb-1 text-base font-semibold text-foreground">Cash on Delivery</h2>
+            <p>
+              Cash on Delivery (COD) is available for our shop tees, but not for Customize Yourself tees, which are
+              made just for you. A COD charge of {formatPrice(Number(settings.cod_fee ?? 0))} is added to COD orders.
+              To confirm a COD order, you pay{" "}
+              {formatPrice(Math.max(Number(settings.cod_fee ?? 0) + Number(settings.cod_advance ?? 0), 1))} online
+              when you place it (the COD charge plus an advance towards your order). You pay the rest to the delivery
+              partner when your order arrives. Prepaid orders have no extra charges.
+            </p>
+          </section>
+        )}
+
         <section>
           <h2 className="mb-1 text-base font-semibold text-foreground">Processing Time</h2>
           <p>

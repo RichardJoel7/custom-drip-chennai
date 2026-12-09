@@ -3,6 +3,7 @@ import { LabelQueue, type LabelRow } from "@/components/admin/label-queue";
 import { MigrationNotice } from "@/components/admin/migration-notice";
 import { OrdersTabs } from "@/components/admin/orders-tabs";
 import { ShipFromForm } from "@/components/admin/ship-from-form";
+import { dueOnDelivery } from "@/lib/payments/cod";
 import { requireAdmin } from "@/lib/supabase/require-admin";
 import { getLabelQueue, getShippingSettings } from "@/services/shipping";
 import type { OrderWithItems } from "@/types";
@@ -18,6 +19,7 @@ function toRow(order: OrderWithItems, date: string | null | undefined): LabelRow
     courier: order.courier_name,
     tracking: order.courier_tracking_number,
     items: order.order_items.reduce((sum, item) => sum + item.quantity, 0),
+    codAmount: dueOnDelivery(order),
     date: date ?? null,
   };
 }

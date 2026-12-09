@@ -15,6 +15,8 @@ export interface SettingsInput {
   upiQrImageUrl: string;
   standardShippingFee: number;
   freeShippingThreshold: number;
+  /** Cash on Delivery; only sent once 0023_cash_on_delivery.sql has added its columns. */
+  cod?: { enabled: boolean; fee: number; advance: number };
 }
 
 export async function updateSettings(input: SettingsInput): Promise<{ error?: string }> {
@@ -23,6 +25,13 @@ export async function updateSettings(input: SettingsInput): Promise<{ error?: st
   if (!input.storeName.trim()) return { error: "Store name can't be empty." };
   if (!(input.standardShippingFee >= 0)) return { error: "Enter a valid shipping fee." };
   if (!(input.freeShippingThreshold >= 0)) return { error: "Enter a valid free shipping threshold." };
+  if (input.cod) {
+    const { fee, advance } = input.cod;
+    if (!(fee >= 0 && fee <= 5000)) return { error: "Enter a valid COD charge (₹0 to ₹5,000)." };
+    if (!(advance >= 0 && advance <= 5000)) return { error: "Enter a valid COD advance (₹0 to ₹5,000)." };
+    // something has to be paid online, or a COD order could never be confirmed
+    if (fee + advance < 1) return { error: "The COD charge and advance together must be at least ₹1." };
+  }
 
   const { error } = await supabase
     .from("settings")
@@ -36,6 +45,9 @@ export async function updateSettings(input: SettingsInput): Promise<{ error?: st
       upi_qr_image_url: input.upiQrImageUrl || null,
       standard_shipping_fee: input.standardShippingFee,
       free_shipping_threshold: input.freeShippingThreshold,
+      ...(input.cod
+        ? { cod_enabled: input.cod.enabled, cod_fee: input.cod.fee, cod_advance: input.cod.advance }
+        : {}),
     })
     .eq("id", 1);
 

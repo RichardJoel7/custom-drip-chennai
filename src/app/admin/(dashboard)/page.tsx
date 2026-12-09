@@ -205,6 +205,14 @@ export default async function AdminDashboardPage({
                 value={data.labelsToPrint}
               />
             )}
+            {data.codToCollect && data.codToCollect.orders > 0 && (
+              <AttentionRow
+                href="/admin/orders?type=cod"
+                label="COD cash to collect"
+                hint={`${formatPrice(data.codToCollect.amount)} to be collected on delivery`}
+                value={data.codToCollect.orders}
+              />
+            )}
             {emailQueue.ready && (
               <AttentionRow
                 href="/admin/orders"

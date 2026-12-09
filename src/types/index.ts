@@ -9,6 +9,12 @@ export type PaymentStatus = "pending_verification" | "awaiting_payment" | "paid"
 /** upi_manual: the shop's UPI QR plus a typed transaction ID; cashfree: paid online (0018). */
 export type PaymentMethod = "upi_manual" | "cashfree";
 
+/**
+ * prepaid: the whole total is paid online; cod: Cash on Delivery (0023) — the COD charge plus an
+ * advance are paid online, and the courier collects `cod_amount` on delivery.
+ */
+export type PaymentType = "prepaid" | "cod";
+
 // Deliberately kept minimal for a two-person team: New -> Payment Confirmed -> Shipped ->
 // Delivered (or Cancelled). Payment confirmation and shipping each automatically email the
 // customer (see src/services/notifications.ts) — there's no separate Processing/Printing/
@@ -149,6 +155,12 @@ export interface Order {
   influencer_id?: string | null;
   influencer_commission?: number | null;
   discount_amount?: number;
+  // Absent on databases that haven't run 0023_cash_on_delivery.sql yet (treat as prepaid).
+  payment_type?: PaymentType;
+  /** The COD charge included in `total`. */
+  cod_fee?: number;
+  /** What the courier collects on delivery; what's paid online is `total - cod_amount`. */
+  cod_amount?: number;
   created_at: string;
   updated_at: string;
 }
@@ -170,6 +182,12 @@ export interface Settings {
   free_shipping_threshold: number;
   /** Custom Studio: the flat price of a back print (0015); front prints are included. */
   custom_back_print_price?: number | null;
+  // Cash on Delivery (0023); absent before it's run, which means no COD.
+  cod_enabled?: boolean;
+  /** Added to a COD order's total. */
+  cod_fee?: number;
+  /** Paid online with the COD charge when a COD order is placed; the rest is paid on delivery. */
+  cod_advance?: number;
   updated_at: string;
 }
 

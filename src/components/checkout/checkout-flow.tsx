@@ -16,6 +16,7 @@ import { trackAddPaymentInfo, trackBeginCheckout, trackedCartItem } from "@/lib/
 import { describePrints, printDisplayName } from "@/lib/custom/pricing";
 import { canonicalLocation } from "@/lib/data/india-locations";
 import { openCashfreeCheckout } from "@/lib/payments/cashfree-checkout";
+import { codTerms, type CodTerms } from "@/lib/payments/cod";
 import { formatPrice } from "@/lib/utils/format";
 import { calculateShipping } from "@/lib/utils/shipping";
 import {
@@ -24,7 +25,7 @@ import {
   type CheckoutFormValues,
   type SavedCheckoutDetails,
 } from "@/lib/validations/checkout";
-import type { CartItem, CustomCatalog, ProductWithDetails, Settings } from "@/types";
+import type { CartItem, CustomCatalog, PaymentType, ProductWithDetails, Settings } from "@/types";
 
 const EMPTY_FORM: CheckoutFormValues = {
   fullName: "",
@@ -131,6 +132,7 @@ export function CheckoutFlow({
   const [couponInput, setCouponInput] = useState("");
   const [couponError, setCouponError] = useState<string | null>(null);
   const [checkingCoupon, setCheckingCoupon] = useState(false);
+  const [paymentType, setPaymentType] = useState<PaymentType>("prepaid");
 
   const trackedItems = () => lines.map(({ item, unitPrice }) => trackedCartItem(item, unitPrice));
 
@@ -154,6 +156,14 @@ export function CheckoutFlow({
   const discount = coupon ? Math.round((subtotal * coupon.percentOff) / 100) : 0;
   const total = subtotal - discount + shipping;
   const inOrder = items.flatMap((item) => (item.kind === "custom" ? [] : [item.productId]));
+
+  // Cash on Delivery (Settings): only with online payments, since its advance is paid online,
+  // and only for shop tees — a cart with a Customize Yourself tee is prepaid.
+  const codOffer = onlinePayment ? codTerms(total, settings) : null;
+  const hasCustom = items.some((item) => item.kind === "custom");
+  const cod = paymentType === "cod" && !hasCustom ? codOffer : null;
+  const grandTotal = cod ? cod.total : total;
+  const payNow = cod ? cod.payNow : total;
 
   async function applyCoupon() {
     if (!couponInput.trim()) return;
@@ -237,6 +247,7 @@ export function CheckoutFlow({
         body: JSON.stringify({
           ...form,
           paymentMethod: "cashfree",
+          paymentType: cod ? "cod" : "prepaid",
           source: single ? "buy_now" : "cart",
           couponCode: coupon?.code,
           items: items.map(toOrderPayload),
@@ -339,7 +350,7 @@ export function CheckoutFlow({
     <div className="mx-auto max-w-xl px-4 py-6 sm:px-6 sm:py-10">
       <h1 className="font-display text-3xl tracking-wide sm:text-4xl">CHECKOUT</h1>
       <p className="mt-1 text-sm text-muted-foreground" title={orderSummary}>
-        {items.length} item{items.length > 1 ? "s" : ""} · {formatPrice(total)}
+        {items.length} item{items.length > 1 ? "s" : ""} · {formatPrice(grandTotal)}
       </p>
 
       {step === "details" && <FreeShippingNudge subtotal={subtotal} settings={settings} className="mt-5" />}
@@ -523,6 +534,7 @@ export function CheckoutFlow({
             discount={discount}
             shipping={shipping}
             total={total}
+            cod={cod}
             coupon={coupon}
             couponInput={couponInput}
             onCouponInput={(value) => {
@@ -541,8 +553,18 @@ export function CheckoutFlow({
           {/* Right under the totals, so an added tee shows up in them straight away. */}
           {suggestions()}
 
+          {codOffer && (
+            <PaymentTypeChooser
+              value={cod ? "cod" : "prepaid"}
+              onChange={setPaymentType}
+              prepaidTotal={total}
+              cod={codOffer}
+              codBlocked={hasCustom}
+            />
+          )}
+
           {onlinePayment ? (
-            <OnlinePaymentPanel amount={total} testMode={onlinePayment.mode === "sandbox"} />
+            <OnlinePaymentPanel amount={payNow} cod={cod} testMode={onlinePayment.mode === "sandbox"} />
           ) : (
             <>
               <UpiPaymentPanel settings={settings} amount={total} />
@@ -567,7 +589,11 @@ export function CheckoutFlow({
           <div className="space-y-2">
             {onlinePayment ? (
               <Button size="lg" className="w-full" disabled={submitting} onClick={handlePayOnline}>
-                {submitting ? "Opening secure payment…" : `Pay ${formatPrice(total)}`}
+                {submitting
+                  ? "Opening secure payment…"
+                  : cod
+                    ? `Pay ${formatPrice(payNow)} Advance`
+                    : `Pay ${formatPrice(total)}`}
               </Button>
             ) : (
               <Button size="lg" className="w-full" disabled={submitting} onClick={handlePlaceOrder}>
@@ -597,6 +623,7 @@ function OrderSummary({
   discount,
   shipping,
   total,
+  cod,
   coupon,
   couponInput,
   onCouponInput,
@@ -609,6 +636,8 @@ function OrderSummary({
   discount: number;
   shipping: number;
   total: number;
+  /** Paying Cash on Delivery: adds the COD charge and splits the total. */
+  cod: CodTerms | null;
   coupon: AppliedCoupon | null;
   couponInput: string;
   onCouponInput: (value: string) => void;
@@ -644,10 +673,28 @@ function OrderSummary({
           <span className="text-muted-foreground">Shipping</span>
           <span className="font-semibold">{shipping === 0 ? "FREE" : formatPrice(shipping)}</span>
         </div>
+        {cod && (
+          <div className="flex justify-between">
+            <span className="text-muted-foreground">COD charge</span>
+            <span className="font-semibold">{formatPrice(cod.fee)}</span>
+          </div>
+        )}
         <div className="flex justify-between border-t border-border pt-2 text-base">
           <span className="font-semibold">Total</span>
-          <span className="font-bold">{formatPrice(total)}</span>
+          <span className="font-bold">{formatPrice(cod ? cod.total : total)}</span>
         </div>
+        {cod && (
+          <>
+            <div className="flex justify-between">
+              <span className="text-muted-foreground">Pay now (advance)</span>
+              <span className="font-semibold">{formatPrice(cod.payNow)}</span>
+            </div>
+            <div className="flex justify-between">
+              <span className="text-muted-foreground">Pay on delivery</span>
+              <span className="font-semibold">{formatPrice(cod.onDelivery)}</span>
+            </div>
+          </>
+        )}
       </div>
 
       {!coupon && (
@@ -685,18 +732,139 @@ function OrderSummary({
   );
 }
 
+/**
+ * Prepaid or Cash on Delivery. Prepaid is the default and the better deal; COD shows exactly what
+ * it costs — the COD charge, what's paid now and what's left for the doorstep.
+ */
+function PaymentTypeChooser({
+  value,
+  onChange,
+  prepaidTotal,
+  cod,
+  codBlocked,
+}: {
+  value: PaymentType;
+  onChange: (value: PaymentType) => void;
+  prepaidTotal: number;
+  cod: CodTerms;
+  /** The order has a Customize Yourself tee, which can't be paid on delivery. */
+  codBlocked: boolean;
+}) {
+  const card = (selected: boolean, disabled = false) =>
+    [
+      "flex items-start gap-3 rounded-2xl border p-4 transition-colors",
+      disabled
+        ? "cursor-not-allowed border-border opacity-60"
+        : selected
+          ? "cursor-pointer border-foreground! bg-muted/60"
+          : "cursor-pointer border-border hover:border-foreground!",
+    ].join(" ");
+
+  return (
+    <fieldset className="space-y-3">
+      <legend className="mb-3 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+        How would you like to pay?
+      </legend>
+
+      <label className={card(value === "prepaid")}>
+        <input
+          type="radio"
+          name="paymentType"
+          value="prepaid"
+          checked={value === "prepaid"}
+          onChange={() => onChange("prepaid")}
+          className="mt-0.5 h-5 w-5 flex-none cursor-pointer accent-foreground"
+        />
+        <span className="min-w-0 flex-1">
+          <span className="flex items-baseline justify-between gap-3">
+            <span className="flex flex-wrap items-center gap-2 font-semibold">
+              Prepaid
+              {cod.fee > 0 && (
+                <span className="rounded-full bg-accent px-2 py-0.5 text-[11px] font-bold uppercase tracking-wide text-accent-foreground">
+                  Save {formatPrice(cod.fee)}
+                </span>
+              )}
+            </span>
+            <span className="font-bold">{formatPrice(prepaidTotal)}</span>
+          </span>
+          <span className="mt-0.5 block text-sm text-muted-foreground">
+            Pay online now with UPI, card, net banking or wallet. No extra charges.
+          </span>
+        </span>
+      </label>
+
+      <label className={card(value === "cod", codBlocked)}>
+        <input
+          type="radio"
+          name="paymentType"
+          value="cod"
+          checked={value === "cod"}
+          disabled={codBlocked}
+          onChange={() => onChange("cod")}
+          className="mt-0.5 h-5 w-5 flex-none cursor-pointer accent-foreground disabled:cursor-not-allowed"
+        />
+        <span className="min-w-0 flex-1">
+          <span className="flex items-baseline justify-between gap-3">
+            <span className="font-semibold">Cash on Delivery</span>
+            <span className="font-bold">{formatPrice(cod.total)}</span>
+          </span>
+          {codBlocked ? (
+            <span className="mt-0.5 block text-sm text-muted-foreground">
+              Not available for Customize Yourself tees — they&apos;re made just for you.
+            </span>
+          ) : (
+            <>
+              <span className="mt-0.5 block text-sm text-muted-foreground">
+                Pay <b className="text-foreground">{formatPrice(cod.payNow)}</b> now to confirm, and{" "}
+                <b className="text-foreground">{formatPrice(cod.onDelivery)}</b> when it&apos;s delivered.
+              </span>
+              {cod.fee > 0 && (
+                <span className="mt-0.5 block text-xs text-muted-foreground">
+                  Includes a {formatPrice(cod.fee)} COD charge.
+                </span>
+              )}
+            </>
+          )}
+        </span>
+      </label>
+
+      {value === "cod" && cod.fee > 0 && (
+        <button
+          type="button"
+          onClick={() => onChange("prepaid")}
+          className="w-full rounded-2xl bg-accent px-4 py-3 text-left text-sm font-semibold text-accent-foreground"
+        >
+          Pay {formatPrice(prepaidTotal)} online instead and save {formatPrice(cod.fee)} →
+        </button>
+      )}
+    </fieldset>
+  );
+}
+
 /** What paying online looks like before the customer taps Pay. */
-function OnlinePaymentPanel({ amount, testMode }: { amount: number; testMode: boolean }) {
+function OnlinePaymentPanel({ amount, cod, testMode }: { amount: number; cod: CodTerms | null; testMode: boolean }) {
   return (
     <div className="rounded-2xl border border-border p-5">
       <div className="flex items-baseline justify-between gap-3">
-        <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Amount to pay</p>
+        <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+          {cod ? "Advance to pay now" : "Amount to pay"}
+        </p>
         <p className="font-display text-2xl tracking-wide">{formatPrice(amount)}</p>
       </div>
       <p className="mt-3 text-sm font-semibold">Pay with any UPI app, card, net banking or wallet</p>
       <p className="mt-1 text-sm text-muted-foreground">
-        You&apos;ll pay on Cashfree&apos;s secure page and come straight back here. Your order is confirmed the moment
-        the payment goes through.
+        {cod ? (
+          <>
+            You&apos;ll pay the advance on Cashfree&apos;s secure page and come straight back here. Your order is
+            confirmed the moment it goes through, and you pay the remaining {formatPrice(cod.onDelivery)} when it&apos;s
+            delivered.
+          </>
+        ) : (
+          <>
+            You&apos;ll pay on Cashfree&apos;s secure page and come straight back here. Your order is confirmed the
+            moment the payment goes through.
+          </>
+        )}
       </p>
       <p className="mt-3 flex flex-wrap gap-1.5 text-[11px] font-semibold uppercase tracking-wide">
         {["UPI", "Cards", "Net banking", "Wallets"].map((method) => (

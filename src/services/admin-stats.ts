@@ -227,6 +227,8 @@ export interface DashboardData {
   toFulfill: number;
   /** Shipped orders whose label isn't printed; null before 0017_shipping_labels.sql. */
   labelsToPrint: number | null;
+  /** Cash on Delivery orders paid in advance, not delivered yet: the cash couriers still owe. Null before 0023. */
+  codToCollect: { orders: number; amount: number } | null;
   recentOrders: AdminOrderRow[];
 }
 
@@ -315,7 +317,7 @@ export async function getDashboardData(range: DashboardRange): Promise<Dashboard
   const count = () => supabase.from("orders").select("id", { count: "exact", head: true });
 
   // The attention counts are live queues — what needs doing now — so they ignore the period.
-  const [rows, allTimeRes, pendingRes, toFulfillRes, labelsRes, recentRes] = await Promise.all([
+  const [rows, allTimeRes, pendingRes, toFulfillRes, labelsRes, recentRes, codRes] = await Promise.all([
     ordersBetween(supabase, range.compareStart, range.end),
     count().not("payment_status", "in", "(awaiting_payment,failed)"),
     count().eq("payment_status", "pending_verification"),
@@ -327,6 +329,13 @@ export async function getDashboardData(range: DashboardRange): Promise<Dashboard
       .not("payment_status", "in", "(awaiting_payment,failed)")
       .order("created_at", { ascending: false })
       .limit(6),
+    supabase
+      .from("orders")
+      .select("cod_amount")
+      .eq("payment_type", "cod")
+      .eq("payment_status", "paid")
+      .in("order_status", ["payment_confirmed", "shipped"])
+      .limit(1000),
   ]);
 
   const startTime = range.start.getTime();
@@ -369,6 +378,12 @@ export async function getDashboardData(range: DashboardRange): Promise<Dashboard
     pendingPayments: pendingRes.count ?? 0,
     toFulfill: toFulfillRes.count ?? 0,
     labelsToPrint: labelsRes.error ? null : (labelsRes.count ?? 0),
+    codToCollect: codRes.error
+      ? null
+      : {
+          orders: codRes.data.length,
+          amount: codRes.data.reduce((sum, row) => sum + Number(row.cod_amount), 0),
+        },
     recentOrders: (recentRes.data ?? []) as AdminOrderRow[],
   };
 }

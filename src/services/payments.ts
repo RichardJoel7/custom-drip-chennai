@@ -9,7 +9,9 @@ import {
   getCashfreePayments,
   type CashfreePaymentStatus,
 } from "@/lib/payments/cashfree";
+import { paidOnlineAmount } from "@/lib/payments/cod";
 import { queueOrderEmails } from "@/services/email-queue";
+import type { PaymentType } from "@/types";
 
 /** Where an online payment stands, as far as the customer is concerned. */
 export type OnlinePaymentState =
@@ -29,10 +31,14 @@ interface PaymentRow {
   gateway_session_id: string | null;
   gateway_payment_method: string | null;
   created_at: string;
+  // 0023: a COD order pays only total - cod_amount online
+  payment_type?: PaymentType;
+  cod_amount?: number;
 }
 
-const PAYMENT_ROW =
-  "id, order_number, total, payment_method, payment_status, gateway_order_id, gateway_session_id, gateway_payment_method, created_at";
+// "*" rather than a column list, so the COD columns come along once 0023 has run and nothing
+// breaks before it has.
+const PAYMENT_ROW = "*";
 
 /** Cashfree's id for one of our orders: readable, and unique across live, staging and local databases. */
 function gatewayOrderIdFor(order: { id: string; order_number: string }) {
@@ -54,11 +60,8 @@ export async function startOnlinePayment(input: {
 }): Promise<{ sessionId: string; mode: "sandbox" | "production" } | null> {
   const config = cashfreeConfig();
   const supabase = createAdminClient();
-  const { data: order } = await supabase
-    .from("orders")
-    .select(`${PAYMENT_ROW}, tracking_token`)
-    .eq("id", input.orderId)
-    .single();
+  const { data } = await supabase.from("orders").select(PAYMENT_ROW).eq("id", input.orderId).single();
+  const order = data as (PaymentRow & { tracking_token: string }) | null;
   if (!config || !order) return null;
 
   const gatewayOrderId = gatewayOrderIdFor(order);
@@ -71,7 +74,8 @@ export async function startOnlinePayment(input: {
   try {
     const created = await createCashfreeOrder(config, {
       orderId: gatewayOrderId,
-      amount: Number(order.total),
+      // all of it, or for Cash on Delivery the advance (the rest is paid to the courier)
+      amount: paidOnlineAmount(order),
       customer: {
         id: input.customer.userId.replace(/-/g, ""),
         name: input.customer.name,
@@ -99,8 +103,8 @@ export async function startOnlinePayment(input: {
 
 /**
  * Brings one online order up to date with Cashfree: marks it paid (and emails the customer)
- * once Cashfree reports a successful payment of the full amount, or cancels it once Cashfree
- * says it expired. Safe to call any number of times, from anywhere — the return page, the
+ * once Cashfree reports a successful payment of the full amount (for COD, the advance), or
+ * cancels it once Cashfree says it expired. Safe to call any number of times, from anywhere — the return page, the
  * webhook, the admin. Never trusts anything but Cashfree's own API.
  */
 export async function syncOnlinePayment(orderId: string): Promise<OnlinePaymentState | null> {
@@ -147,7 +151,7 @@ export async function syncOnlinePayment(orderId: string): Promise<OnlinePaymentS
   const success = payments.find((p) => p.payment_status === "SUCCESS");
 
   if (cfOrder.order_status === "PAID" && success) {
-    const expected = Number(order.total);
+    const expected = paidOnlineAmount(order);
     if (Math.abs(Number(cfOrder.order_amount) - expected) > 0.005 || Math.abs(Number(success.payment_amount) - expected) > 0.005) {
       // never happens unless something's very wrong — leave it for the team to look at
       console.error(`Cashfree amount mismatch on ${order.order_number}: paid ${success.payment_amount}, order ${expected}`);

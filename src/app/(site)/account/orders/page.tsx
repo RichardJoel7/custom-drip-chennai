@@ -3,6 +3,7 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 import { getOrdersForCustomer } from "@/services/orders";
+import { dueOnDelivery, isCodOrder } from "@/lib/payments/cod";
 import { formatDate, formatPrice } from "@/lib/utils/format";
 import { ORDER_STATUS_LABELS, PAYMENT_STATUS_LABELS } from "@/types";
 
@@ -28,34 +29,48 @@ export default async function MyOrdersPage() {
         </p>
       ) : (
         <div className="mt-6 space-y-4">
-          {orders.map((order) => (
-            <Link
-              key={order.id}
-              // an online order still waiting for payment goes where it can be paid
-              href={
-                order.payment_status === "awaiting_payment"
-                  ? `/order-success/${encodeURIComponent(order.order_number)}?t=${order.tracking_token}`
-                  : `/track/${order.tracking_token}`
-              }
-              className="block rounded-2xl border border-border p-5 hover:border-foreground"
-            >
-              <div className="flex items-center justify-between">
-                <span className="font-semibold">{order.order_number}</span>
-                <span className="text-sm text-muted-foreground">{formatDate(order.created_at)}</span>
-              </div>
-              <p className="mt-1 text-sm text-muted-foreground">
-                {order.order_items.length} item{order.order_items.length > 1 ? "s" : ""} · {formatPrice(order.total)}
-              </p>
-              <div className="mt-3 flex items-center gap-2">
-                <span className="rounded-full bg-muted px-2.5 py-1 text-xs font-semibold uppercase tracking-wide">
-                  {ORDER_STATUS_LABELS[order.order_status]}
-                </span>
-                <span className="rounded-full bg-muted px-2.5 py-1 text-xs font-semibold uppercase tracking-wide">
-                  {PAYMENT_STATUS_LABELS[order.payment_status]}
-                </span>
-              </div>
-            </Link>
-          ))}
+          {orders.map((order) => {
+            // Cash on Delivery, advance paid: the rest is still to pay when it arrives
+            const codDue =
+              isCodOrder(order) &&
+              order.payment_status === "paid" &&
+              order.order_status !== "delivered" &&
+              order.order_status !== "cancelled";
+            return (
+              <Link
+                key={order.id}
+                // an online order still waiting for payment goes where it can be paid
+                href={
+                  order.payment_status === "awaiting_payment"
+                    ? `/order-success/${encodeURIComponent(order.order_number)}?t=${order.tracking_token}`
+                    : `/track/${order.tracking_token}`
+                }
+                className="block rounded-2xl border border-border p-5 hover:border-foreground"
+              >
+                <div className="flex items-center justify-between">
+                  <span className="font-semibold">{order.order_number}</span>
+                  <span className="text-sm text-muted-foreground">{formatDate(order.created_at)}</span>
+                </div>
+                <p className="mt-1 text-sm text-muted-foreground">
+                  {order.order_items.length} item{order.order_items.length > 1 ? "s" : ""} · {formatPrice(order.total)}
+                  {codDue && <> · {formatPrice(dueOnDelivery(order))} to pay on delivery</>}
+                </p>
+                <div className="mt-3 flex items-center gap-2">
+                  <span className="rounded-full bg-muted px-2.5 py-1 text-xs font-semibold uppercase tracking-wide">
+                    {ORDER_STATUS_LABELS[order.order_status]}
+                  </span>
+                  <span className="rounded-full bg-muted px-2.5 py-1 text-xs font-semibold uppercase tracking-wide">
+                    {codDue ? "Advance Paid" : PAYMENT_STATUS_LABELS[order.payment_status]}
+                  </span>
+                  {isCodOrder(order) && (
+                    <span className="rounded-full bg-muted px-2.5 py-1 text-xs font-semibold uppercase tracking-wide">
+                      COD
+                    </span>
+                  )}
+                </div>
+              </Link>
+            );
+          })}
         </div>
       )}
     </div>

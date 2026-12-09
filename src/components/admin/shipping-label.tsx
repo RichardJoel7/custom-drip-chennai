@@ -1,3 +1,5 @@
+import { dueOnDelivery, isCodOrder } from "@/lib/payments/cod";
+import { formatPrice } from "@/lib/utils/format";
 import type { OrderWithItems, ShippingSettings } from "@/types";
 
 function labelDate(iso: string) {
@@ -38,13 +40,15 @@ export function ShippingLabel({
   const fromName = shipFrom.from_name?.trim() || storeName;
   const fromPhone = shipFrom.from_phone?.trim() || storePhone;
   const addressLines = [order.address_line1, order.address_line2, order.area].filter(Boolean);
+  // Cash on Delivery: the courier must collect this much before handing the parcel over
+  const collect = isCodOrder(order) ? dueOnDelivery(order) : 0;
 
   return (
     <article className="shipping-label flex h-full flex-col border-[0.4mm] border-black bg-white text-black">
       <header className="flex items-center justify-between gap-[2mm] border-b-[0.6mm] border-black px-[3mm] py-[1.8mm]">
         <span className="truncate font-display text-[12pt] uppercase leading-none tracking-wide">{storeName}</span>
         <span className="flex-none border-[0.5mm] border-black px-[1.8mm] py-[0.6mm] text-[8.5pt] font-bold uppercase leading-none tracking-[0.08em]">
-          Prepaid
+          {collect > 0 ? `COD · Collect ${formatPrice(collect)}` : "Prepaid"}
         </span>
       </header>
 

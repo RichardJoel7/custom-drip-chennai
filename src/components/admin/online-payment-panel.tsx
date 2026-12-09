@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { recheckOnlinePayment } from "@/app/admin/(dashboard)/orders/actions";
 import { paymentMethodLabel } from "@/lib/payments/labels";
-import { formatDateTime } from "@/lib/utils/format";
+import { formatDateTime, formatPrice } from "@/lib/utils/format";
 import type { PaymentStatus } from "@/types";
 
 const STATUS_TEXT: Partial<Record<PaymentStatus, string>> = {
@@ -22,6 +22,8 @@ export function OnlinePaymentPanel({
   paymentId,
   bankReference,
   paidAt,
+  amount,
+  cod = false,
 }: {
   orderId: string;
   paymentStatus: PaymentStatus;
@@ -29,6 +31,9 @@ export function OnlinePaymentPanel({
   paymentId: string | null;
   bankReference: string | null;
   paidAt: string | null;
+  /** What's paid online: the total, or for Cash on Delivery the advance. */
+  amount: number;
+  cod?: boolean;
 }) {
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
@@ -45,11 +50,15 @@ export function OnlinePaymentPanel({
 
   return (
     <div className="border border-border p-4">
-      <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Online payment (Cashfree)</p>
+      <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+        {cod ? "COD advance — online (Cashfree)" : "Online payment (Cashfree)"}
+      </p>
       <p className="mt-1 text-sm font-semibold uppercase">{STATUS_TEXT[paymentStatus] ?? paymentStatus}</p>
 
       {paymentStatus === "paid" && (
         <dl className="mt-3 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
+          <dt className="text-muted-foreground">Amount</dt>
+          <dd className="font-semibold">{formatPrice(amount)}</dd>
           {method && (
             <>
               <dt className="text-muted-foreground">Paid with</dt>

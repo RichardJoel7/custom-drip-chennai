@@ -88,6 +88,8 @@ export const placeOrderSchema = z
     ...checkoutFormSchema.shape,
     // "cashfree": paid online after the order is created; "upi_manual": paid first, ID typed in
     paymentMethod: z.enum(["cashfree", "upi_manual"]).default("upi_manual"),
+    // "cod": Cash on Delivery (0023) — an advance paid online now, the rest to the courier
+    paymentType: z.enum(["prepaid", "cod"]).default("prepaid"),
     // "buy_now": one item from a Buy Now button, so paying for it must leave the cart alone
     source: z.enum(["cart", "buy_now"]).default("cart"),
     upiTransactionId: z.string().trim().optional(),
@@ -101,6 +103,15 @@ export const placeOrderSchema = z
   .refine((order) => order.paymentMethod === "cashfree" || (order.upiTransactionId ?? "").length >= 4, {
     message: "Enter your UPI transaction/reference ID",
     path: ["upiTransactionId"],
+  })
+  // the COD advance is paid online, so COD needs online payments switched on
+  .refine((order) => order.paymentType === "prepaid" || order.paymentMethod === "cashfree", {
+    message: "Cash on Delivery isn't available right now. Please refresh the page and try again.",
+    path: ["paymentType"],
+  })
+  .refine((order) => order.paymentType === "prepaid" || order.items.every((item) => item.type !== "custom"), {
+    message: "Cash on Delivery isn't available for Customize Yourself tees. Please choose Prepaid.",
+    path: ["paymentType"],
   });
 
 export type PlaceOrderInput = z.infer<typeof placeOrderSchema>;

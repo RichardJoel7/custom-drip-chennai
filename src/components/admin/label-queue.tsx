@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils/cn";
-import { formatDate } from "@/lib/utils/format";
+import { formatDate, formatPrice } from "@/lib/utils/format";
 
 export interface LabelRow {
   id: string;
@@ -15,6 +15,8 @@ export interface LabelRow {
   courier: string | null;
   tracking: string | null;
   items: number;
+  /** Cash on Delivery: what the courier collects (0 for prepaid). */
+  codAmount: number;
   /** When it shipped, or when the label was printed — whichever this tab is about. */
   date: string | null;
 }
@@ -134,6 +136,9 @@ export function LabelQueue({ rows }: { rows: Record<Tab, LabelRow[]> }) {
                       </Link>
                       <span className="block text-xs text-muted-foreground">
                         {row.items} item{row.items === 1 ? "" : "s"}
+                        {row.codAmount > 0 && (
+                          <span className="font-semibold text-foreground"> · COD {formatPrice(row.codAmount)}</span>
+                        )}
                       </span>
                     </span>
                     <span className="min-w-0">

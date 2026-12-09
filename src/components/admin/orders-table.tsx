@@ -8,7 +8,8 @@ import {
   type BulkOrderStatus,
   type BulkUpdateResult,
 } from "@/app/admin/(dashboard)/orders/actions";
-import { OrderStatusBadge, PaymentBadge } from "@/components/admin/order-badges";
+import { OrderStatusBadge, PaymentBadge, PaymentTypeBadge } from "@/components/admin/order-badges";
+import { dueOnDelivery } from "@/lib/payments/cod";
 import { cn } from "@/lib/utils/cn";
 import { formatDate, formatPrice } from "@/lib/utils/format";
 import type { AdminOrderRow } from "@/services/orders";
@@ -20,7 +21,16 @@ const BULK_ACTIONS: { status: BulkOrderStatus; label: string }[] = [
   { status: "cancelled", label: "Cancelled" },
 ];
 
-const COLUMNS = "sm:grid-cols-[minmax(0,1.1fr)_minmax(0,1.5fr)_minmax(0,0.9fr)_minmax(0,0.6fr)_minmax(0,1.1fr)_minmax(0,1.1fr)]";
+const COLUMNS =
+  "sm:grid-cols-[minmax(0,1.1fr)_minmax(0,1.5fr)_minmax(0,0.9fr)_minmax(0,0.7fr)_minmax(0,0.8fr)_minmax(0,1.1fr)_minmax(0,1.1fr)]";
+
+/** A COD order's cash still to be collected by the courier: paid advance, not delivered or cancelled. */
+function codDue(order: AdminOrderRow) {
+  const due = dueOnDelivery(order);
+  return due > 0 && order.payment_status === "paid" && order.order_status !== "delivered" && order.order_status !== "cancelled"
+    ? due
+    : 0;
+}
 
 function plural(count: number, word: string) {
   return `${count} ${count === 1 ? word : `${word}s`}`;
@@ -150,6 +160,7 @@ export function OrdersTable({ orders }: { orders: AdminOrderRow[] }) {
             <span>Customer</span>
             <span>Date</span>
             <span>Total</span>
+            <span>Type</span>
             <span>Payment</span>
             <span>Status</span>
           </div>
@@ -158,6 +169,7 @@ export function OrdersTable({ orders }: { orders: AdminOrderRow[] }) {
         <ul className="divide-y divide-border">
           {orders.map((order) => {
             const isPicked = selected.has(order.id);
+            const due = codDue(order);
             return (
               <li
                 key={order.id}
@@ -188,9 +200,11 @@ export function OrdersTable({ orders }: { orders: AdminOrderRow[] }) {
                       </div>
                       <p className="flex-none font-semibold">{formatPrice(order.total)}</p>
                     </div>
-                    <div className="mt-2 flex flex-wrap gap-1.5">
+                    <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                      <PaymentTypeBadge type={order.payment_type} />
                       <PaymentBadge status={order.payment_status} />
                       <OrderStatusBadge status={order.order_status} />
+                      {due > 0 && <span className="text-xs font-semibold">{formatPrice(due)} to collect</span>}
                     </div>
                   </div>
 
@@ -203,6 +217,14 @@ export function OrdersTable({ orders }: { orders: AdminOrderRow[] }) {
                     </span>
                     <span className="text-muted-foreground">{formatDate(order.created_at)}</span>
                     <span className="font-semibold">{formatPrice(order.total)}</span>
+                    <span className="min-w-0">
+                      <PaymentTypeBadge type={order.payment_type} />
+                      {due > 0 && (
+                        <span className="mt-1 block truncate text-xs text-muted-foreground" title="Cash to collect on delivery">
+                          {formatPrice(due)} due
+                        </span>
+                      )}
+                    </span>
                     <span>
                       <PaymentBadge status={order.payment_status} />
                     </span>

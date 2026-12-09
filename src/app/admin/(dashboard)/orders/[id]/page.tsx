@@ -7,9 +7,11 @@ import { customDetailsOf } from "@/lib/custom/order-item";
 import { OnlinePaymentPanel } from "@/components/admin/online-payment-panel";
 import { PaymentVerificationPanel } from "@/components/admin/payment-verification-panel";
 import { ShipmentForm } from "@/components/admin/shipment-form";
+import { dueOnDelivery, isCodOrder, paidOnlineAmount } from "@/lib/payments/cod";
 import { formatDateTime, formatPrice } from "@/lib/utils/format";
 import { requireAdmin } from "@/lib/supabase/require-admin";
 import { getOrderByIdForAdmin } from "@/services/orders";
+import type { OrderWithItems } from "@/types";
 
 export const metadata: Metadata = { title: "Order Details" };
 
@@ -23,6 +25,9 @@ export default async function AdminOrderDetailPage({
   const order = await getOrderByIdForAdmin(id);
 
   if (!order) notFound();
+
+  const cod = isCodOrder(order);
+  const codFee = Number(order.cod_fee ?? 0);
 
   return (
     <div className="max-w-xl">
@@ -44,6 +49,8 @@ export default async function AdminOrderDetailPage({
             paymentId={order.gateway_payment_id ?? null}
             bankReference={order.gateway_bank_reference ?? null}
             paidAt={order.paid_at ?? null}
+            amount={paidOnlineAmount(order)}
+            cod={cod}
           />
         ) : (
           <PaymentVerificationPanel
@@ -52,6 +59,8 @@ export default async function AdminOrderDetailPage({
             upiTransactionId={order.upi_transaction_id ?? ""}
           />
         )}
+
+        {cod && <CodPanel order={order} />}
 
         <div className="border border-border p-4">
           <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Customer</p>
@@ -117,10 +126,28 @@ export default async function AdminOrderDetailPage({
               <span className="text-muted-foreground">Shipping</span>
               <span>{order.shipping_fee === 0 ? "FREE" : formatPrice(order.shipping_fee)}</span>
             </div>
+            {cod && codFee > 0 && (
+              <div className="flex justify-between">
+                <span className="text-muted-foreground">COD charge</span>
+                <span>{formatPrice(codFee)}</span>
+              </div>
+            )}
             <div className="flex justify-between text-base font-bold">
               <span>Total</span>
               <span>{formatPrice(order.total)}</span>
             </div>
+            {cod && (
+              <>
+                <div className="flex justify-between">
+                  <span className="text-muted-foreground">Paid online (advance)</span>
+                  <span>{formatPrice(paidOnlineAmount(order))}</span>
+                </div>
+                <div className="flex justify-between font-semibold">
+                  <span>Collect on delivery</span>
+                  <span>{formatPrice(dueOnDelivery(order))}</span>
+                </div>
+              </>
+            )}
           </div>
         </div>
 
@@ -145,6 +172,36 @@ export default async function AdminOrderDetailPage({
           </p>
         </div>
       </div>
+    </div>
+  );
+}
+
+/** Cash on Delivery: what the courier (Shiprocket) collects, and where the order stands. */
+function CodPanel({ order }: { order: OrderWithItems }) {
+  const due = formatPrice(dueOnDelivery(order));
+  const advance = formatPrice(paidOnlineAmount(order));
+  const paid = order.payment_status === "paid";
+  const delivered = order.order_status === "delivered";
+  return (
+    <div className="border border-foreground! p-4">
+      <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Cash on Delivery</p>
+      <div className="mt-1 flex items-baseline justify-between gap-3">
+        <span className="font-semibold">{delivered ? "Collected on delivery" : "Collect on delivery"}</span>
+        <span className="font-display text-2xl tracking-wide">{due}</span>
+      </div>
+      <p className="mt-2 text-sm text-muted-foreground">
+        {paid ? `Advance of ${advance} paid online` : `Advance of ${advance} not paid yet`}
+        {Number(order.cod_fee) > 0 && <> (includes the {formatPrice(Number(order.cod_fee))} COD charge)</>}.
+      </p>
+      {paid && order.order_status === "payment_confirmed" && (
+        <p className="mt-2 text-sm">
+          Book it on Shiprocket as <b>COD</b> with a collectable amount of <b>{due}</b>, then add the courier and AWB
+          number below.
+        </p>
+      )}
+      {order.order_status === "shipped" && (
+        <p className="mt-2 text-sm">Mark it Delivered once Shiprocket shows it delivered and the cash collected.</p>
+      )}
     </div>
   );
 }
