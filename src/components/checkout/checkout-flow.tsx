@@ -17,7 +17,6 @@ import { describePrints, printDisplayName } from "@/lib/custom/pricing";
 import { canonicalLocation } from "@/lib/data/india-locations";
 import { openCashfreeCheckout } from "@/lib/payments/cashfree-checkout";
 import { codTerms, type CodTerms } from "@/lib/payments/cod";
-import { PREPAID_CANCEL_HOURS } from "@/lib/payments/refunds";
 import { formatPrice } from "@/lib/utils/format";
 import { calculateShipping } from "@/lib/utils/shipping";
 import {
@@ -588,18 +587,12 @@ export function CheckoutFlow({
           {submitError && <p className="text-sm text-danger">{submitError}</p>}
 
           <div className="space-y-2">
-            <p className="text-center text-xs text-muted-foreground">
-              {cod ? (
-                <>
-                  By paying, you agree that the <b className="text-foreground">{formatPrice(payNow)} advance is non-refundable</b>,
-                  even if the order is cancelled or the parcel is refused.
-                </>
-              ) : (
-                <>
-                  Changed your mind? Cancel within {PREPAID_CANCEL_HOURS} hours of ordering for a full refund.
-                </>
-              )}
-            </p>
+            {cod && (
+              <p className="text-center text-xs text-muted-foreground">
+                By paying, you agree that the <b className="text-foreground">{formatPrice(payNow)} advance is non-refundable</b>,
+                even if the order is cancelled or the parcel is refused.
+              </p>
+            )}
             {onlinePayment ? (
               <Button size="lg" className="w-full" disabled={submitting} onClick={handlePayOnline}>
                 {submitting
@@ -801,8 +794,7 @@ function PaymentTypeChooser({
             <span className="font-bold">{formatPrice(prepaidTotal)}</span>
           </span>
           <span className="mt-0.5 block text-sm text-muted-foreground">
-            Pay online now with UPI, card, net banking or wallet. No extra charges, and free cancellation within{" "}
-            {PREPAID_CANCEL_HOURS} hours.
+            Pay online now with UPI, card, net banking or wallet. No extra charges.
           </span>
         </span>
       </label>

@@ -9,7 +9,6 @@ import { PaymentVerificationPanel } from "@/components/admin/payment-verificatio
 import { RefundPanel } from "@/components/admin/refund-panel";
 import { ShipmentForm } from "@/components/admin/shipment-form";
 import { dueOnDelivery, isCodOrder, paidOnlineAmount } from "@/lib/payments/cod";
-import { cancelDeadline, PREPAID_CANCEL_HOURS } from "@/lib/payments/refunds";
 import { formatDateTime, formatPrice } from "@/lib/utils/format";
 import { requireAdmin } from "@/lib/supabase/require-admin";
 import { getOrderByIdForAdmin } from "@/services/orders";
@@ -41,7 +40,6 @@ export default async function AdminOrderDetailPage({
         ? `Cancel ${order.order_number}? The ${paidOnline} COD advance is non-refundable, so only that stays in revenue.`
         : `Cancel ${order.order_number}? It stops counting as revenue. Refund ${paidOnline} to the customer, then click "Mark as Refunded".`
       : undefined;
-  const cancelWindow = cancelWindowNote(order);
 
   return (
     <div className="max-w-xl">
@@ -184,7 +182,6 @@ export default async function AdminOrderDetailPage({
             cancelWarning={cancelWarning}
             lockedReason={refunded ? "This order was refunded, so it stays cancelled." : undefined}
           />
-          {cancelWindow && <p className="mt-2 text-xs font-semibold">{cancelWindow}</p>}
         </div>
 
         <ShipmentForm
@@ -206,16 +203,6 @@ export default async function AdminOrderDetailPage({
       </div>
     </div>
   );
-}
-
-/** A paid prepaid order not shipped yet: whether the customer can still cancel it for a full refund. */
-function cancelWindowNote(order: OrderWithItems): string | null {
-  if (isCodOrder(order) || order.payment_status !== "paid") return null;
-  if (order.order_status !== "new" && order.order_status !== "payment_confirmed") return null;
-  const deadline = cancelDeadline(order);
-  return deadline.getTime() > Date.now()
-    ? `The customer can cancel for a full refund until ${formatDateTime(deadline.toISOString())}.`
-    : `The ${PREPAID_CANCEL_HOURS}-hour free-cancellation window closed ${formatDateTime(deadline.toISOString())}.`;
 }
 
 /** Cash on Delivery: what the courier (Shiprocket) collects, and where the order stands. */

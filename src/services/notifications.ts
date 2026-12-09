@@ -2,7 +2,6 @@ import "server-only";
 import type { Transporter } from "nodemailer";
 import { getEmailFrom } from "@/lib/email/gmail";
 import { dueOnDelivery, isCodOrder, paidOnlineAmount } from "@/lib/payments/cod";
-import { PREPAID_CANCEL_HOURS } from "@/lib/payments/refunds";
 import { formatPrice } from "@/lib/utils/format";
 import type { Order } from "@/types";
 
@@ -73,7 +72,6 @@ function paymentConfirmedEmail(order: NotifiableOrder) {
       ``,
       `We've confirmed your payment of ${formatPrice(order.total)} for order ${order.order_number}.`,
       `Your tee will be printed and shipped within 3-7 business days. We'll email you again as soon as it ships.`,
-      `Changed your mind? Message us within ${PREPAID_CANCEL_HOURS} hours of placing your order to cancel it for a full refund.`,
       ``,
       `Track your order: ${trackUrl}`,
       ``,
@@ -87,8 +85,6 @@ function paymentConfirmedEmail(order: NotifiableOrder) {
         <strong>${escapeHtml(order.order_number)}</strong>.</p>
         <p>Your tee will be printed and shipped within <strong>3–7 business days</strong>. We'll email you
         again as soon as it ships.</p>
-        <p style="font-size: 13px; color: #6b6b6b;">Changed your mind? Message us within ${PREPAID_CANCEL_HOURS} hours
-        of placing your order to cancel it for a full refund.</p>
         ${trackButton(order.tracking_token)}
       `
     ),

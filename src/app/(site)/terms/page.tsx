@@ -1,7 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { PolicyPage, PolicySection } from "@/components/legal/policy-page";
-import { PREPAID_CANCEL_HOURS } from "@/lib/payments/refunds";
 import { BUSINESS_NAME, GSTIN, SITE_NAME } from "@/lib/seo/site";
 import { STORE_EMAIL } from "@/lib/utils/contact-links";
 
@@ -50,13 +49,11 @@ export default function TermsPage() {
         </p>
       </PolicySection>
 
-      <PolicySection title="Cancellations and refunds">
+      <PolicySection title="Refunds">
         <p>
-          You can cancel a prepaid order within {PREPAID_CANCEL_HOURS} hours of placing it for a full refund; after
-          that it goes into production and can&apos;t be cancelled. For Cash on Delivery orders, the amount paid online
-          when you order (the COD charge and the advance) is non-refundable, including if the order is cancelled or the
-          parcel is refused at delivery. Refunds go back to your original payment method, usually within 5–7 business
-          days.
+          For Cash on Delivery orders, the amount paid online when you order (the COD charge and the advance) is
+          non-refundable, including if the order is cancelled or the parcel is refused at delivery. Approved refunds go
+          back to your original payment method, usually within 5–7 business days.
         </p>
       </PolicySection>
 
@@ -64,8 +61,8 @@ export default function TermsPage() {
         <p>
           Custom Studio items are made to your design, size and placement. Please check your preview before ordering —
           the preview shows roughly how your print will look; small differences in colour, size and position can happen
-          in printing. Because every custom item is made just for you, it can&apos;t be cancelled after the{" "}
-          {PREPAID_CANCEL_HOURS}-hour cancellation window.
+          in printing. Because every custom item is made just for you, it can&apos;t be cancelled once printing has
+          started.
         </p>
       </PolicySection>
 
