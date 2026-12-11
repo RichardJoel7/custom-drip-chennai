@@ -193,9 +193,15 @@ export default async function AdminDashboardPage({
             />
             <AttentionRow
               href="/admin/orders?status=payment_confirmed"
-              label="Orders to fulfil"
-              hint="Paid, not shipped yet"
+              label="Orders to pack"
+              hint="Paid, not packed yet"
               value={data.toFulfill}
+            />
+            <AttentionRow
+              href="/admin/orders?status=packed"
+              label="Packed, ready to ship"
+              hint="Hand over to the courier, then add the tracking number"
+              value={data.packed}
             />
             {data.labelsToPrint !== null && (
               <AttentionRow

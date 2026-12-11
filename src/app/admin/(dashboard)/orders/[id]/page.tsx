@@ -255,7 +255,7 @@ function CodPanel({ order }: { order: OrderWithItems }) {
         {paid ? `Advance of ${advance} paid online` : `Advance of ${advance} not paid yet`}
         {Number(order.cod_fee) > 0 && <> (includes the {formatPrice(Number(order.cod_fee))} COD charge)</>}.
       </p>
-      {paid && order.order_status === "payment_confirmed" && (
+      {paid && (order.order_status === "payment_confirmed" || order.order_status === "packed") && (
         <p className="mt-2 text-sm">
           Book it on Shiprocket as <b>COD</b> with a collectable amount of <b>{due}</b>, then add the courier and AWB
           number below.
