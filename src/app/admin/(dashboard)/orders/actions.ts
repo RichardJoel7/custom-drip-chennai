@@ -2,6 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { requireAdmin } from "@/lib/supabase/require-admin";
+import { canDeleteOrder } from "@/lib/utils/orders-view";
 import { queueOrderEmails, retryFailedEmails } from "@/services/email-queue";
 import { syncOnlinePayment } from "@/services/payments";
 import type { OrderStatus, PaymentStatus } from "@/types";
@@ -274,6 +275,67 @@ export async function bulkUpdateOrderStatus(orderIds: string[], status: BulkOrde
 
   revalidatePath("/admin", "layout");
   return { updated: toMove.length, unchanged: unchanged.length, skipped, emailsQueued };
+}
+
+// ----- Deleting failed orders ------------------------------------------------------------------
+
+/** No rows deleted though some were allowed: the database has no delete rule for orders yet. */
+const DELETE_NOT_READY = "Run 0027_delete_failed_orders.sql in the Supabase SQL Editor first.";
+
+export interface DeleteOrdersResult {
+  error?: string;
+  /** Gone for good. */
+  deleted: number;
+  /** Kept: paid, refunded, still waiting for payment, or not cancelled. */
+  kept: number;
+}
+
+/**
+ * Permanently deletes the given orders that were cancelled with a failed or rejected payment
+ * (test orders, abandoned payments), with their items and queued emails. Every other order is
+ * kept, whatever was asked; the database's own rule (0027) says the same.
+ */
+export async function deleteFailedOrders(orderIds: string[]): Promise<DeleteOrdersResult> {
+  const { supabase } = await requireAdmin();
+  const ids = [...new Set(Array.isArray(orderIds) ? orderIds : [])].filter(
+    (id): id is string => typeof id === "string" && UUID_PATTERN.test(id)
+  );
+  if (ids.length === 0) return { deleted: 0, kept: 0, error: "Select at least one order." };
+  if (ids.length > MAX_BULK_ORDERS) {
+    return { deleted: 0, kept: 0, error: `Delete up to ${MAX_BULK_ORDERS} orders at a time.` };
+  }
+
+  const reads = await Promise.all(
+    batches(ids).map((batch) => supabase.from("orders").select("id, payment_status, order_status").in("id", batch))
+  );
+  if (reads.some((read) => read.error)) return { deleted: 0, kept: 0, error: GENERIC_ERROR };
+  const deletable = reads
+    .flatMap((read) => (read.data ?? []) as BulkRow[])
+    .filter(canDeleteOrder)
+    .map((row) => row.id);
+  if (deletable.length === 0) return { deleted: 0, kept: ids.length };
+
+  const results = await Promise.all(
+    batches(deletable).map((batch) =>
+      supabase
+        .from("orders")
+        .delete()
+        .in("id", batch)
+        // the same rule again, in the request itself
+        .eq("order_status", "cancelled")
+        .in("payment_status", ["failed", "rejected"])
+        .select("id")
+    )
+  );
+  const failed = results.find((result) => result.error);
+  const deleted = results.reduce((sum, result) => sum + (result.data?.length ?? 0), 0);
+  revalidatePath("/admin", "layout");
+  if (failed && deleted === 0) {
+    console.error("deleting orders failed:", failed.error);
+    return { deleted: 0, kept: ids.length, error: GENERIC_ERROR };
+  }
+  if (deleted === 0) return { deleted: 0, kept: ids.length, error: DELETE_NOT_READY };
+  return { deleted, kept: ids.length - deleted };
 }
 
 /** Puts the last two weeks' failed customer emails back in the queue. */
