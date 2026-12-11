@@ -17,6 +17,8 @@ export interface SettingsInput {
   freeShippingThreshold: number;
   /** Cash on Delivery; only sent once 0023_cash_on_delivery.sql has added its columns. */
   cod?: { enabled: boolean; fee: number; advance: number };
+  /** The registered address printed on tax invoices; only sent once 0025_invoices.sql has run. */
+  invoiceAddress?: string;
 }
 
 export async function updateSettings(input: SettingsInput): Promise<{ error?: string }> {
@@ -31,6 +33,9 @@ export async function updateSettings(input: SettingsInput): Promise<{ error?: st
     if (!(advance >= 0 && advance <= 5000)) return { error: "Enter a valid COD advance (₹0 to ₹5,000)." };
     // something has to be paid online, or a COD order could never be confirmed
     if (fee + advance < 1) return { error: "The COD charge and advance together must be at least ₹1." };
+  }
+  if (input.invoiceAddress !== undefined && input.invoiceAddress.trim().length > 500) {
+    return { error: "Keep the invoice address under 500 characters." };
   }
 
   const { error } = await supabase
@@ -48,6 +53,7 @@ export async function updateSettings(input: SettingsInput): Promise<{ error?: st
       ...(input.cod
         ? { cod_enabled: input.cod.enabled, cod_fee: input.cod.fee, cod_advance: input.cod.advance }
         : {}),
+      ...(input.invoiceAddress !== undefined ? { invoice_address: input.invoiceAddress.trim() || null } : {}),
     })
     .eq("id", 1);
 

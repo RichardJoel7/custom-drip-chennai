@@ -25,6 +25,8 @@ export type NotifiableOrder = Pick<
   // Cash on Delivery (0023): absent before it's run
   | "payment_type"
   | "cod_amount"
+  // GST invoices (0025): absent before it's run
+  | "invoice_number"
 >;
 
 /** Customer-typed text (names, courier details) going into an HTML email. */
@@ -61,6 +63,16 @@ function trackButton(trackingToken: string, label = "Track Your Order"): string 
   </p>`;
 }
 
+/** The tax invoice PDF, once the order has its invoice number. */
+function invoiceLink(order: NotifiableOrder): { text: string[]; html: string } {
+  if (!order.invoice_number) return { text: [], html: "" };
+  const url = `${siteUrl}/track/${order.tracking_token}/invoice`;
+  return {
+    text: [`Download your tax invoice: ${url}`, ``],
+    html: `<p style="font-size: 13px;"><a href="${url}" style="color: #0a0a0a;">Download your tax invoice (PDF)</a></p>`,
+  };
+}
+
 function paymentConfirmedEmail(order: NotifiableOrder) {
   const trackUrl = `${siteUrl}/track/${order.tracking_token}`;
   const name = escapeHtml(order.full_name);
@@ -75,6 +87,7 @@ function paymentConfirmedEmail(order: NotifiableOrder) {
       ``,
       `Track your order: ${trackUrl}`,
       ``,
+      ...invoiceLink(order).text,
       `Questions? Message us on Instagram — we reply fastest there.`,
     ].join("\n"),
     html: emailShell(
@@ -86,6 +99,7 @@ function paymentConfirmedEmail(order: NotifiableOrder) {
         <p>Your tee will be printed and shipped within <strong>3–7 business days</strong>. We'll email you
         again as soon as it ships.</p>
         ${trackButton(order.tracking_token)}
+        ${invoiceLink(order).html}
       `
     ),
   };
@@ -107,6 +121,7 @@ function codConfirmedEmail(order: NotifiableOrder, trackUrl: string, name: strin
       ``,
       `Track your order: ${trackUrl}`,
       ``,
+      ...invoiceLink(order).text,
       `Questions? Message us on Instagram — we reply fastest there.`,
     ].join("\n"),
     html: emailShell(
@@ -122,6 +137,7 @@ function codConfirmedEmail(order: NotifiableOrder, trackUrl: string, name: strin
         <p>Your tee will be printed and shipped within <strong>3–7 business days</strong>. We'll email you
         again as soon as it ships.</p>
         ${trackButton(order.tracking_token)}
+        ${invoiceLink(order).html}
       `
     ),
   };

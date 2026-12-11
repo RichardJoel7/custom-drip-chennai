@@ -46,6 +46,7 @@ export function LinkButton({
   variant = "primary",
   size = "md",
   external,
+  download,
   children,
 }: {
   href: string;
@@ -53,8 +54,18 @@ export function LinkButton({
   variant?: Variant;
   size?: Size;
   external?: boolean;
+  /** A file to save (e.g. an invoice PDF): a plain link, so the browser downloads it. */
+  download?: boolean;
   children: React.ReactNode;
 }) {
+  if (download) {
+    return (
+      <a href={href} download className={cn(base, variantClasses[variant], sizeClasses[size], className)}>
+        {children}
+      </a>
+    );
+  }
+
   // mailto:/tel: open the visitor's mail or phone app — a plain link, no new tab.
   if (/^(mailto|tel):/.test(href)) {
     return (

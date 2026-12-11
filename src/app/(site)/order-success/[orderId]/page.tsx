@@ -9,6 +9,7 @@ import { cashfreeConfig, PAYMENT_WINDOW_MINUTES } from "@/lib/payments/cashfree"
 import { dueOnDelivery, isCodOrder, paidOnlineAmount } from "@/lib/payments/cod";
 import { paymentMethodLabel } from "@/lib/payments/labels";
 import { formatPrice } from "@/lib/utils/format";
+import { invoicesReady } from "@/services/invoices";
 import { getOrderByTrackingToken } from "@/services/orders";
 import { getActiveProducts } from "@/services/products";
 import { syncOnlinePayment, type OnlinePaymentState } from "@/services/payments";
@@ -133,6 +134,9 @@ export default async function OrderSuccessPage({
 
   const paidOnline = online?.state === "paid";
   const method = paymentMethodLabel(online?.state === "paid" ? online.method : null);
+  // `order` may predate the payment just confirmed above; the invoice link checks again itself.
+  const invoice =
+    (paidOnline || order.payment_status === "paid") && order.order_status !== "cancelled" && invoicesReady(order);
 
   return (
     <div className="mx-auto max-w-lg px-4 py-10 sm:py-16">
@@ -207,6 +211,11 @@ export default async function OrderSuccessPage({
         <LinkButton href={`/track/${order.tracking_token}`} variant="outline" size="lg">
           Track Your Order
         </LinkButton>
+        {invoice && (
+          <LinkButton href={`/track/${encodeURIComponent(order.tracking_token)}/invoice`} download variant="outline" size="lg">
+            Download Invoice
+          </LinkButton>
+        )}
         <LinkButton href={settings.instagram_url} external size="lg">
           Contact Us on Instagram
         </LinkButton>

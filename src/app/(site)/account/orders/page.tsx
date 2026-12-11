@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
+import { customerCanDownloadInvoice } from "@/services/invoices";
 import { getOrdersForCustomer } from "@/services/orders";
 import { dueOnDelivery, isCodOrder } from "@/lib/payments/cod";
 import { customerPaymentLabel } from "@/lib/payments/refunds";
@@ -37,39 +38,52 @@ export default async function MyOrdersPage() {
               order.payment_status === "paid" &&
               order.order_status !== "delivered" &&
               order.order_status !== "cancelled";
+            const invoice = customerCanDownloadInvoice(order);
             return (
-              <Link
-                key={order.id}
-                // an online order still waiting for payment goes where it can be paid
-                href={
-                  order.payment_status === "awaiting_payment"
-                    ? `/order-success/${encodeURIComponent(order.order_number)}?t=${order.tracking_token}`
-                    : `/track/${order.tracking_token}`
-                }
-                className="block rounded-2xl border border-border p-5 hover:border-foreground"
-              >
-                <div className="flex items-center justify-between">
-                  <span className="font-semibold">{order.order_number}</span>
-                  <span className="text-sm text-muted-foreground">{formatDate(order.created_at)}</span>
-                </div>
-                <p className="mt-1 text-sm text-muted-foreground">
-                  {order.order_items.length} item{order.order_items.length > 1 ? "s" : ""} · {formatPrice(order.total)}
-                  {codDue && <> · {formatPrice(dueOnDelivery(order))} to pay on delivery</>}
-                </p>
-                <div className="mt-3 flex flex-wrap items-center gap-2">
-                  <span className="rounded-full bg-muted px-2.5 py-1 text-xs font-semibold uppercase tracking-wide">
-                    {ORDER_STATUS_LABELS[order.order_status]}
-                  </span>
-                  <span className="rounded-full bg-muted px-2.5 py-1 text-xs font-semibold uppercase tracking-wide">
-                    {customerPaymentLabel(order)}
-                  </span>
-                  {isCodOrder(order) && (
+              <div key={order.id} className="rounded-2xl border border-border hover:border-foreground!">
+                <Link
+                  // an online order still waiting for payment goes where it can be paid
+                  href={
+                    order.payment_status === "awaiting_payment"
+                      ? `/order-success/${encodeURIComponent(order.order_number)}?t=${order.tracking_token}`
+                      : `/track/${order.tracking_token}`
+                  }
+                  className="block p-5"
+                >
+                  <div className="flex items-center justify-between">
+                    <span className="font-semibold">{order.order_number}</span>
+                    <span className="text-sm text-muted-foreground">{formatDate(order.created_at)}</span>
+                  </div>
+                  <p className="mt-1 text-sm text-muted-foreground">
+                    {order.order_items.length} item{order.order_items.length > 1 ? "s" : ""} · {formatPrice(order.total)}
+                    {codDue && <> · {formatPrice(dueOnDelivery(order))} to pay on delivery</>}
+                  </p>
+                  <div className="mt-3 flex flex-wrap items-center gap-2">
                     <span className="rounded-full bg-muted px-2.5 py-1 text-xs font-semibold uppercase tracking-wide">
-                      COD
+                      {ORDER_STATUS_LABELS[order.order_status]}
                     </span>
-                  )}
-                </div>
-              </Link>
+                    <span className="rounded-full bg-muted px-2.5 py-1 text-xs font-semibold uppercase tracking-wide">
+                      {customerPaymentLabel(order)}
+                    </span>
+                    {isCodOrder(order) && (
+                      <span className="rounded-full bg-muted px-2.5 py-1 text-xs font-semibold uppercase tracking-wide">
+                        COD
+                      </span>
+                    )}
+                  </div>
+                </Link>
+                {invoice && (
+                  <div className="flex justify-end border-t border-border px-5 py-3">
+                    <a
+                      href={`/track/${encodeURIComponent(order.tracking_token)}/invoice`}
+                      download
+                      className="text-xs font-semibold uppercase tracking-wide underline underline-offset-4"
+                    >
+                      Download Invoice
+                    </a>
+                  </div>
+                )}
+              </div>
             );
           })}
         </div>
