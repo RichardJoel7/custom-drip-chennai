@@ -165,6 +165,9 @@ export interface Order {
   cod_amount?: number;
   /** When a cancelled order was marked refunded; absent before 0024_refunds.sql. */
   refunded_at?: string | null;
+  /** GST tax invoice, given when the order is paid (CDC/26-27/00001); absent before 0025_invoices.sql. */
+  invoice_number?: string | null;
+  invoice_date?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -192,6 +195,8 @@ export interface Settings {
   cod_fee?: number;
   /** Paid online with the COD charge when a COD order is placed; the rest is paid on delivery. */
   cod_advance?: number;
+  /** The registered business address printed on tax invoices; absent before 0025_invoices.sql. */
+  invoice_address?: string | null;
   updated_at: string;
 }
 

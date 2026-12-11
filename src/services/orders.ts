@@ -32,6 +32,28 @@ export type PaymentFilter = (typeof PAYMENT_FILTERS)[number];
 
 export const PAYMENT_TYPE_FILTERS: PaymentType[] = ["prepaid", "cod"];
 
+/** How many comma-separated terms one search takes (e.g. a pasted list of order numbers). */
+export const MAX_SEARCH_TERMS = 50;
+
+const SEARCH_COLUMNS = ["order_number", "full_name", "mobile_number", "email"];
+
+/** "CD-2026-0018": searched in order numbers only. */
+export function isOrderNumberTerm(term: string) {
+  return /^[a-z]{2,}-\d{4}-\d+$/i.test(term);
+}
+
+/**
+ * The search box's terms: one, or several separated by commas (or new lines), each cut down to
+ * letters, digits and the few symbols in phone numbers/emails so it's safe inside PostgREST's or().
+ */
+export function searchTerms(search: string): string[] {
+  const terms = search
+    .split(/[,;\n]+/)
+    .map((part) => part.replace(/[^\p{L}\p{N}@.+\- ]/gu, "").trim())
+    .filter(Boolean);
+  return [...new Set(terms)].slice(0, MAX_SEARCH_TERMS);
+}
+
 export interface AdminOrderFilters {
   search: string;
   status: OrderStatus | null;
@@ -42,8 +64,8 @@ export interface AdminOrderFilters {
 
 /**
  * Admin-only (RLS is_admin()): one page of orders, newest first, optionally only those with an
- * order status / payment status, or whose order number, name, mobile or email contains the
- * search. Just the list columns, not the items.
+ * order status / payment status, or matching any of the search's comma-separated terms (in the
+ * order number, name, mobile or email). Just the list columns, not the items.
  */
 export async function getOrdersPageForAdmin(
   page: number,
@@ -51,8 +73,11 @@ export async function getOrdersPageForAdmin(
 ): Promise<{ orders: AdminOrderRow[]; total: number }> {
   const supabase = await createServerSupabaseClient();
   const from = (page - 1) * ADMIN_ORDERS_PAGE_SIZE;
-  // Letters, digits and the few symbols in phone numbers/emails; quoted for PostgREST's or().
-  const term = filters.search.replace(/[^\p{L}\p{N}@.+\- ]/gu, "").trim();
+  // any of the terms: an order number is looked for in order numbers, anything else also in
+  // names, mobile numbers and emails
+  const matchAny = searchTerms(filters.search)
+    .flatMap((term) => (isOrderNumberTerm(term) ? ["order_number"] : SEARCH_COLUMNS).map((column) => `${column}.ilike."*${term}*"`))
+    .join(",");
 
   const run = (withCod: boolean) => {
     let query = supabase
@@ -66,11 +91,7 @@ export async function getOrdersPageForAdmin(
     else if (filters.payment) query = query.eq("payment_status", filters.payment);
     if (withCod && filters.type) query = query.eq("payment_type", filters.type);
 
-    if (term) {
-      query = query.or(
-        ["order_number", "full_name", "mobile_number", "email"].map((column) => `${column}.ilike."*${term}*"`).join(",")
-      );
-    }
+    if (matchAny) query = query.or(matchAny);
     return query;
   };
 
@@ -107,6 +128,15 @@ export async function getOrderByIdForAdmin(id: string): Promise<OrderWithItems |
 
   if (error || !data) return null;
   return data as OrderWithItems;
+}
+
+/** Admin-only (RLS): several orders with their items, e.g. to print their invoices together. */
+export async function getOrdersByIdsForAdmin(ids: string[]): Promise<OrderWithItems[]> {
+  if (ids.length === 0) return [];
+  const supabase = await createServerSupabaseClient();
+  const { data, error } = await supabase.from("orders").select(ORDER_SELECT).in("id", ids);
+  if (error || !data) return [];
+  return data as OrderWithItems[];
 }
 
 /** A signed-in customer's own orders — relies on RLS (orders_self_select) via the session-bound client. */

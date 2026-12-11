@@ -8,9 +8,11 @@ import { OnlinePaymentPanel } from "@/components/admin/online-payment-panel";
 import { PaymentVerificationPanel } from "@/components/admin/payment-verification-panel";
 import { RefundPanel } from "@/components/admin/refund-panel";
 import { ShipmentForm } from "@/components/admin/shipment-form";
+import { LinkButton } from "@/components/ui/button";
 import { dueOnDelivery, isCodOrder, paidOnlineAmount } from "@/lib/payments/cod";
 import { formatDateTime, formatPrice } from "@/lib/utils/format";
 import { requireAdmin } from "@/lib/supabase/require-admin";
+import { invoiceable, invoicesReady } from "@/services/invoices";
 import { getOrderByIdForAdmin } from "@/services/orders";
 import type { OrderWithItems } from "@/types";
 
@@ -175,6 +177,8 @@ export default async function AdminOrderDetailPage({
           </div>
         </div>
 
+        {invoiceable(order) && <InvoicePanel order={order} />}
+
         <div className="border border-border p-4">
           <OrderStatusSelect
             orderId={order.id}
@@ -201,6 +205,35 @@ export default async function AdminOrderDetailPage({
           </p>
         </div>
       </div>
+    </div>
+  );
+}
+
+/** The order's GST tax invoice: its number and the PDF. */
+function InvoicePanel({ order }: { order: OrderWithItems }) {
+  if (!invoicesReady(order)) {
+    return (
+      <div className="border border-border p-4">
+        <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Tax Invoice</p>
+        <p className="mt-1 text-sm">
+          Run <b>0025_invoices.sql</b> in the Supabase SQL Editor to turn on GST invoices.
+        </p>
+      </div>
+    );
+  }
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-3 border border-border p-4">
+      <div>
+        <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Tax Invoice</p>
+        <p className="mt-1 font-semibold">{order.invoice_number ?? "Numbered when downloaded"}</p>
+        {order.invoice_date && <p className="text-sm text-muted-foreground">{formatDateTime(order.invoice_date)}</p>}
+        {order.order_status === "cancelled" && (
+          <p className="mt-1 text-sm text-muted-foreground">Order cancelled: the PDF is marked as cancelled.</p>
+        )}
+      </div>
+      <LinkButton href={`/admin/orders/${order.id}/invoice`} download variant="outline" size="sm">
+        Download Invoice
+      </LinkButton>
     </div>
   );
 }

@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
-import { Input, Label, FieldError } from "@/components/ui/input";
+import { Input, Label, FieldError, Textarea } from "@/components/ui/input";
 import { SingleImageUploader } from "@/components/admin/single-image-uploader";
 import { updateSettings } from "@/app/admin/(dashboard)/settings/actions";
 import { codTerms } from "@/lib/payments/cod";
@@ -26,6 +26,9 @@ export function SettingsForm({ settings }: { settings: Settings }) {
   const [codEnabled, setCodEnabled] = useState(settings.cod_enabled ?? false);
   const [codFee, setCodFee] = useState(String(settings.cod_fee ?? 100));
   const [codAdvance, setCodAdvance] = useState(String(settings.cod_advance ?? 200));
+  // Tax invoices: the column exists once 0025_invoices.sql has run
+  const invoiceReady = settings.invoice_address !== undefined;
+  const [invoiceAddress, setInvoiceAddress] = useState(settings.invoice_address ?? "");
   // what a ₹599 tee costs with COD, with the numbers as typed
   const codExample = codTerms(599, {
     ...settings,
@@ -56,6 +59,7 @@ export function SettingsForm({ settings }: { settings: Settings }) {
       ...(codReady
         ? { cod: { enabled: codEnabled, fee: Number(codFee) || 0, advance: Number(codAdvance) || 0 } }
         : {}),
+      ...(invoiceReady ? { invoiceAddress } : {}),
     });
 
     setSaving(false);
@@ -187,6 +191,32 @@ export function SettingsForm({ settings }: { settings: Settings }) {
           <p className="mt-4 text-sm text-muted-foreground">
             Run <code className="font-mono">supabase/migrations/0023_cash_on_delivery.sql</code> in the Supabase SQL
             Editor to turn on Cash on Delivery.
+          </p>
+        )}
+      </section>
+
+      <section>
+        <h2 className="font-display text-xl tracking-wide">TAX INVOICES</h2>
+        {invoiceReady ? (
+          <div className="mt-4 space-y-2">
+            <Label htmlFor="invoiceAddress">Registered Business Address</Label>
+            <Textarea
+              id="invoiceAddress"
+              value={invoiceAddress}
+              onChange={(e) => setInvoiceAddress(e.target.value)}
+              placeholder={"Door no., street\nArea, Chennai - 600001\nTamil Nadu"}
+              rows={4}
+              maxLength={500}
+            />
+            <p className="text-xs text-muted-foreground">
+              Printed under &quot;Sold by&quot; on every invoice: use the address on your GST certificate. Left empty,
+              invoices use the ship-from address in Labels.
+            </p>
+          </div>
+        ) : (
+          <p className="mt-4 text-sm text-muted-foreground">
+            Run <code className="font-mono">supabase/migrations/0025_invoices.sql</code> in the Supabase SQL Editor to
+            turn on GST invoices.
           </p>
         )}
       </section>

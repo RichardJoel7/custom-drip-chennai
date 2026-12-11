@@ -73,6 +73,16 @@ function confirmText(status: BulkOrderStatus, picked: AdminOrderRow[]) {
   }
 }
 
+/** Only paid orders have a tax invoice (a refunded one keeps its own). */
+function hasInvoice(order: AdminOrderRow) {
+  return order.payment_status === "paid" || order.payment_status === "refunded";
+}
+
+/** "attachment; filename="Invoices-3-orders-2026-12-11.pdf"" → the file name. */
+function downloadName(disposition: string | null) {
+  return /filename="([^"]+)"/.exec(disposition ?? "")?.[1] ?? "Invoices.pdf";
+}
+
 function resultText(result: BulkUpdateResult, label: string) {
   const parts = [`${plural(result.updated, "order")} marked ${label}.`];
   if (result.unchanged > 0) parts.push(`${result.unchanged} already ${result.unchanged === 1 ? "was" : "were"}.`);
@@ -90,11 +100,13 @@ export function OrdersTable({ orders }: { orders: AdminOrderRow[] }) {
   const [confirming, setConfirming] = useState<BulkOrderStatus | null>(null);
   const [message, setMessage] = useState<{ tone: "ok" | "error"; text: string } | null>(null);
   const [isPending, startTransition] = useTransition();
+  const [downloading, setDownloading] = useState(false);
 
   // Orders that left this page (refresh, filter) drop out of the selection on their own.
   const picked = orders.filter((order) => selected.has(order.id));
   const allPicked = orders.length > 0 && picked.length === orders.length;
   const confirmingAction = BULK_ACTIONS.find((action) => action.status === confirming);
+  const withInvoice = picked.filter(hasInvoice);
 
   function toggle(id: string) {
     setConfirming(null);
@@ -114,6 +126,46 @@ export function OrdersTable({ orders }: { orders: AdminOrderRow[] }) {
   function clear() {
     setConfirming(null);
     setSelected(new Set());
+  }
+
+  /** The ticked orders' invoices, merged into one PDF and saved. */
+  async function downloadInvoices() {
+    setMessage(null);
+    setDownloading(true);
+    try {
+      const ids = withInvoice.map((order) => order.id).join(",");
+      const res = await fetch(`/admin/orders/invoices?ids=${ids}`, { cache: "no-store" });
+      if (!res.ok) {
+        setMessage({ tone: "error", text: (await res.text()).slice(0, 200) || "Couldn't make the invoices." });
+        return;
+      }
+      if (!res.headers.get("content-type")?.includes("application/pdf")) {
+        // signed out meanwhile: the admin check sent the login page instead
+        setMessage({ tone: "error", text: "Your session has expired. Please sign in again." });
+        return;
+      }
+      const url = URL.createObjectURL(await res.blob());
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = downloadName(res.headers.get("content-disposition"));
+      document.body.append(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 60_000);
+
+      const count = Number(res.headers.get("x-invoice-count")) || withInvoice.length;
+      const skipped = picked.length - count;
+      setMessage({
+        tone: "ok",
+        text: `Downloaded ${plural(count, "invoice")} in one PDF.${
+          skipped > 0 ? ` ${plural(skipped, "selected order")} ${skipped === 1 ? "has" : "have"} no invoice (not paid yet).` : ""
+        }`,
+      });
+    } catch {
+      setMessage({ tone: "error", text: "Couldn't download the invoices. Check your connection and try again." });
+    } finally {
+      setDownloading(false);
+    }
   }
 
   function apply(status: BulkOrderStatus, label: string) {
@@ -257,7 +309,7 @@ export function OrdersTable({ orders }: { orders: AdminOrderRow[] }) {
           <div
             role="region"
             aria-label="Change selected orders"
-            className="glass-menu pointer-events-auto mx-auto max-w-3xl rounded-2xl p-3 text-white sm:p-4"
+            className="glass-menu pointer-events-auto mx-auto max-w-4xl rounded-2xl p-3 text-white sm:p-4"
           >
             {confirmingAction ? (
               <div>
@@ -304,6 +356,18 @@ export function OrdersTable({ orders }: { orders: AdminOrderRow[] }) {
                     Clear
                   </button>
                 </p>
+                <button
+                  type="button"
+                  onClick={downloadInvoices}
+                  disabled={downloading || withInvoice.length === 0}
+                  title={withInvoice.length === 0 ? "Only paid orders have invoices" : "One PDF with all their invoices"}
+                  className="h-9 rounded-full bg-white/10 px-3.5 text-xs font-semibold uppercase tracking-wide text-white transition-colors hover:bg-white/20 disabled:opacity-40"
+                >
+                  {downloading
+                    ? "Preparing…"
+                    : `⬇ ${withInvoice.length === picked.length ? "Invoices" : `${withInvoice.length} ${withInvoice.length === 1 ? "Invoice" : "Invoices"}`}`}
+                </button>
+                <span aria-hidden className="mx-1 hidden h-5 w-px bg-white/20 sm:inline-block" />
                 <span className="hidden text-xs font-semibold uppercase tracking-wide text-white/50 sm:inline">
                   Mark as
                 </span>

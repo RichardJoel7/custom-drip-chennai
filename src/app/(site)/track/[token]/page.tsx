@@ -8,6 +8,7 @@ import { customDetailsOf, orderItemVariantLabel, placementsOf } from "@/lib/cust
 import { dueOnDelivery, isCodOrder, paidOnlineAmount } from "@/lib/payments/cod";
 import { customerPaymentLabel } from "@/lib/payments/refunds";
 import { formatDate, formatPrice } from "@/lib/utils/format";
+import { customerCanDownloadInvoice } from "@/services/invoices";
 import { getOrderByTrackingToken } from "@/services/orders";
 import { getSettings } from "@/services/settings";
 
@@ -118,6 +119,18 @@ export default async function TrackOrderPage({
           </div>
         )}
       </div>
+
+      {customerCanDownloadInvoice(order) && (
+        <LinkButton
+          href={`/track/${encodeURIComponent(order.tracking_token)}/invoice`}
+          download
+          variant="outline"
+          size="md"
+          className="mt-4 w-full"
+        >
+          Download Invoice
+        </LinkButton>
+      )}
 
       <div className="mt-8">
         <h2 className="mb-4 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
