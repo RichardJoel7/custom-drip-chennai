@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
   bulkUpdateOrderStatus,
+  deleteFailedOrders,
   type BulkOrderStatus,
   type BulkUpdateResult,
 } from "@/app/admin/(dashboard)/orders/actions";
@@ -12,6 +13,7 @@ import { OrderStatusBadge, PaymentBadge, PaymentTypeBadge } from "@/components/a
 import { dueOnDelivery, isCodOrder } from "@/lib/payments/cod";
 import { cn } from "@/lib/utils/cn";
 import { formatDate, formatPrice } from "@/lib/utils/format";
+import { canDeleteOrder } from "@/lib/utils/orders-view";
 import type { AdminOrderRow } from "@/services/orders";
 
 const BULK_ACTIONS: { status: BulkOrderStatus; label: string }[] = [
@@ -76,6 +78,15 @@ function confirmText(status: BulkOrderStatus, picked: AdminOrderRow[]) {
   }
 }
 
+function deleteText(deletable: number, picked: number) {
+  const kept = picked - deletable;
+  const keptNote =
+    kept > 0
+      ? ` The other ${plural(kept, "selected order")} ${kept === 1 ? "stays" : "stay"}: only cancelled orders whose payment failed or was rejected can be deleted.`
+      : "";
+  return `Permanently delete ${plural(deletable, "order")} whose payment failed? ${deletable === 1 ? "It disappears" : "They disappear"} from the orders list, the dashboard and the database, with ${deletable === 1 ? "its" : "their"} items. This can't be undone.${keptNote}`;
+}
+
 /** Only paid orders have a tax invoice (a refunded one keeps its own). */
 function hasInvoice(order: AdminOrderRow) {
   return order.payment_status === "paid" || order.payment_status === "refunded";
@@ -101,6 +112,7 @@ export function OrdersTable({ orders }: { orders: AdminOrderRow[] }) {
   const router = useRouter();
   const [selected, setSelected] = useState<Set<string>>(() => new Set());
   const [confirming, setConfirming] = useState<BulkOrderStatus | null>(null);
+  const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [message, setMessage] = useState<{ tone: "ok" | "error"; text: string } | null>(null);
   const [isPending, startTransition] = useTransition();
   const [downloading, setDownloading] = useState(false);
@@ -110,9 +122,11 @@ export function OrdersTable({ orders }: { orders: AdminOrderRow[] }) {
   const allPicked = orders.length > 0 && picked.length === orders.length;
   const confirmingAction = BULK_ACTIONS.find((action) => action.status === confirming);
   const withInvoice = picked.filter(hasInvoice);
+  const deletable = picked.filter(canDeleteOrder);
 
   function toggle(id: string) {
     setConfirming(null);
+    setConfirmingDelete(false);
     setSelected((prev) => {
       const next = new Set(prev);
       if (next.has(id)) next.delete(id);
@@ -123,11 +137,13 @@ export function OrdersTable({ orders }: { orders: AdminOrderRow[] }) {
 
   function toggleAll() {
     setConfirming(null);
+    setConfirmingDelete(false);
     setSelected(allPicked ? new Set() : new Set(orders.map((order) => order.id)));
   }
 
   function clear() {
     setConfirming(null);
+    setConfirmingDelete(false);
     setSelected(new Set());
   }
 
@@ -187,6 +203,28 @@ export function OrdersTable({ orders }: { orders: AdminOrderRow[] }) {
       setMessage({ tone: "ok", text: resultText(result, label) });
       setSelected(new Set());
       setConfirming(null);
+      router.refresh();
+    });
+  }
+
+  /** Deletes the ticked orders that may be deleted (the server checks each one again). */
+  function remove() {
+    const ids = deletable.map((order) => order.id);
+    const asked = picked.length;
+    setMessage(null);
+    startTransition(async () => {
+      const result = await deleteFailedOrders(ids);
+      if (result.error) {
+        setMessage({ tone: "error", text: result.error });
+        return;
+      }
+      const kept = asked - result.deleted;
+      setMessage({
+        tone: "ok",
+        text: `${plural(result.deleted, "order")} deleted.${kept > 0 ? ` ${kept} kept (not a failed, cancelled order).` : ""}`,
+      });
+      setSelected(new Set());
+      setConfirmingDelete(false);
       router.refresh();
     });
   }
@@ -318,7 +356,29 @@ export function OrdersTable({ orders }: { orders: AdminOrderRow[] }) {
             aria-label="Change selected orders"
             className="glass-menu pointer-events-auto mx-auto max-w-4xl rounded-2xl p-3 text-white sm:p-4"
           >
-            {confirmingAction ? (
+            {confirmingDelete ? (
+              <div>
+                <p className="text-sm leading-relaxed text-white/90">{deleteText(deletable.length, picked.length)}</p>
+                <div className="mt-3 flex flex-wrap justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setConfirmingDelete(false)}
+                    disabled={isPending}
+                    className="h-10 rounded-full px-4 text-xs font-semibold uppercase tracking-wide text-white/80 hover:bg-white/10 disabled:opacity-40"
+                  >
+                    Back
+                  </button>
+                  <button
+                    type="button"
+                    onClick={remove}
+                    disabled={isPending}
+                    className="h-10 rounded-full bg-danger px-5 text-xs font-semibold uppercase tracking-wide text-white disabled:opacity-60"
+                  >
+                    {isPending ? "Deleting…" : `Yes, delete ${plural(deletable.length, "order")}`}
+                  </button>
+                </div>
+              </div>
+            ) : confirmingAction ? (
               <div>
                 <p className="text-sm leading-relaxed text-white/90">{confirmText(confirmingAction.status, picked)}</p>
                 <div className="mt-3 flex flex-wrap justify-end gap-2">
@@ -393,6 +453,22 @@ export function OrdersTable({ orders }: { orders: AdminOrderRow[] }) {
                     {action.label}
                   </button>
                 ))}
+                {deletable.length > 0 && (
+                  <>
+                    <span aria-hidden className="mx-1 hidden h-5 w-px bg-white/20 sm:inline-block" />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setConfirming(null);
+                        setConfirmingDelete(true);
+                      }}
+                      title="Only cancelled orders whose payment failed or was rejected"
+                      className="h-9 rounded-full bg-danger px-3.5 text-xs font-semibold uppercase tracking-wide text-white transition-opacity hover:opacity-90"
+                    >
+                      {deletable.length === picked.length ? "Delete" : `Delete ${deletable.length}`}
+                    </button>
+                  </>
+                )}
               </div>
             )}
           </div>
