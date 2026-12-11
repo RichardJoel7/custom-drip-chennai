@@ -56,7 +56,7 @@ export async function getInvoiceSeller(): Promise<InvoiceSeller> {
  * somehow slipped through without a number, it's given one now. Null if the order isn't paid,
  * or 0025_invoices.sql hasn't been run.
  */
-export async function getInvoiceForOrder(order: OrderWithItems): Promise<Invoice | null> {
+export async function getInvoiceForOrder(order: OrderWithItems, seller?: InvoiceSeller): Promise<Invoice | null> {
   if (!invoiceable(order) || !invoicesReady(order)) return null;
 
   let invoiced = order;
@@ -66,5 +66,20 @@ export async function getInvoiceForOrder(order: OrderWithItems): Promise<Invoice
     invoiced = { ...order, invoice_number: data, invoice_date: order.paid_at ?? new Date().toISOString() };
   }
 
-  return buildInvoice(invoiced, await getInvoiceSeller());
+  return buildInvoice(invoiced, seller ?? (await getInvoiceSeller()));
+}
+
+/** The invoices of several orders (unpaid ones have none and are left out), in invoice-number order. */
+export async function getInvoicesForOrders(orders: OrderWithItems[]): Promise<Invoice[]> {
+  const seller = await getInvoiceSeller();
+  // one at a time, earliest payment first: an order still without a number gets the next one
+  const paid = orders
+    .filter(invoiceable)
+    .sort((a, b) => (a.paid_at ?? a.created_at).localeCompare(b.paid_at ?? b.created_at));
+  const invoices: Invoice[] = [];
+  for (const order of paid) {
+    const invoice = await getInvoiceForOrder(order, seller);
+    if (invoice) invoices.push(invoice);
+  }
+  return invoices.sort((a, b) => a.number.localeCompare(b.number));
 }

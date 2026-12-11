@@ -12,9 +12,12 @@ import {
   ADMIN_ORDERS_PAGE_SIZE,
   getOrdersPageForAdmin,
   getOrderStatusCounts,
+  isOrderNumberTerm,
+  MAX_SEARCH_TERMS,
   ORDER_STATUS_FILTERS,
   PAYMENT_FILTERS,
   PAYMENT_TYPE_FILTERS,
+  searchTerms,
   type AdminOrderFilters,
   type PaymentFilter,
 } from "@/services/orders";
@@ -58,7 +61,8 @@ export default async function AdminOrdersPage({ searchParams }: PageProps<"/admi
 
   const params = await searchParams;
   const filters: AdminOrderFilters = {
-    search: typeof params.q === "string" ? params.q.trim().slice(0, 80) : "",
+    // long enough for a pasted list of order numbers
+    search: typeof params.q === "string" ? params.q.trim().slice(0, 1000) : "",
     status: pick<OrderStatus>(params.status, ORDER_STATUS_FILTERS),
     payment: pick<PaymentFilter>(params.payment, PAYMENT_FILTERS),
     type: pick<PaymentType>(params.type, PAYMENT_TYPE_FILTERS),
@@ -72,6 +76,16 @@ export default async function AdminOrdersPage({ searchParams }: PageProps<"/admi
   ]);
   const pageCount = Math.max(1, Math.ceil(total / ADMIN_ORDERS_PAGE_SIZE));
   const filtered = Boolean(filters.status || filters.payment || filters.type || filters.search);
+  // A list of order numbers: say which ones weren't found (when they'd all be on this page).
+  const terms = searchTerms(filters.search);
+  const notFound =
+    terms.length > 1 && total <= ADMIN_ORDERS_PAGE_SIZE
+      ? terms.filter(
+          (term) =>
+            isOrderNumberTerm(term) &&
+            !orders.some((order) => order.order_number.toLowerCase().includes(term.toLowerCase()))
+        )
+      : [];
 
   return (
     <div>
@@ -123,7 +137,7 @@ export default async function AdminOrdersPage({ searchParams }: PageProps<"/admi
           type="search"
           name="q"
           defaultValue={filters.search}
-          placeholder="Order number, name, mobile or email"
+          placeholder="Order numbers (comma-separated), name, mobile or email"
           aria-label="Search orders"
         />
         <div className="sm:w-60 sm:flex-none">
@@ -156,7 +170,12 @@ export default async function AdminOrdersPage({ searchParams }: PageProps<"/admi
         {filters.status && <> · {ORDER_STATUS_LABELS[filters.status]}</>}
         {filters.payment && <> · {PAYMENT_FILTER_LABELS[filters.payment]}</>}
         {filters.type && <> · {PAYMENT_TYPE_LABELS[filters.type]}</>}
-        {filters.search && <> · matching &ldquo;{filters.search}&rdquo;</>}
+        {filters.search &&
+          (terms.length > 1 ? (
+            <> · matching any of {terms.length} searches</>
+          ) : (
+            <> · matching &ldquo;{filters.search}&rdquo;</>
+          ))}
         {filtered && (
           <>
             {" "}
@@ -167,6 +186,16 @@ export default async function AdminOrdersPage({ searchParams }: PageProps<"/admi
           </>
         )}
       </p>
+      {terms.length === MAX_SEARCH_TERMS && filters.search.split(/[,;\n]+/).filter((t) => t.trim()).length > MAX_SEARCH_TERMS && (
+        <p className="mt-1 text-sm text-muted-foreground">
+          Only the first {MAX_SEARCH_TERMS} are searched at a time.
+        </p>
+      )}
+      {notFound.length > 0 && (
+        <p className="mt-1 text-sm text-danger">
+          Not found: {notFound.join(", ")}
+        </p>
+      )}
 
       {orders.length === 0 ? (
         <p className="mt-8 text-muted-foreground">

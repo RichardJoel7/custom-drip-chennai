@@ -262,7 +262,7 @@ function drawHeaderRow(w: Writer, columns: Column[], top: number) {
 
 // ----- the invoice -----------------------------------------------------------------------------
 
-function drawTopOfFirstPage(w: Writer, invoice: Invoice, logo: Awaited<ReturnType<PDFDocument["embedPng"]>>) {
+function drawTopOfFirstPage(w: Writer, invoice: Invoice, logo: Logo) {
   const top = PAGE[1] - MARGIN;
   w.box(0, PAGE[1] - 6, PAGE[0], 6, { fill: LIME });
 
@@ -383,8 +383,11 @@ function drawFooters(w: Writer, invoice: Invoice) {
   });
 }
 
-/** The tax invoice as PDF bytes. */
-export async function renderInvoicePdf(invoice: Invoice): Promise<Uint8Array> {
+type Logo = Awaited<ReturnType<PDFDocument["embedPng"]>>;
+
+/** Tax invoices as one PDF, each starting on a new page (the fonts and logo are stored once). */
+export async function renderInvoicesPdf(invoices: Invoice[]): Promise<Uint8Array> {
+  if (invoices.length === 0) throw new Error("No invoices to render");
   const doc = await PDFDocument.create();
   doc.registerFontkit(fontkit);
   const [regular, bold, logo] = await Promise.all([
@@ -392,14 +395,32 @@ export async function renderInvoicePdf(invoice: Invoice): Promise<Uint8Array> {
     doc.embedFont(Buffer.from(INVOICE_FONT_BOLD, "base64"), { subset: false }),
     doc.embedPng(Buffer.from(INVOICE_LOGO_PNG, "base64")),
   ]);
-  doc.setTitle(`Tax Invoice ${invoice.number}`);
-  doc.setSubject(`Tax invoice for order ${invoice.orderNumber}`);
-  doc.setAuthor(invoice.seller.legalName);
-  doc.setCreator(invoice.seller.tradeName);
-  doc.setProducer(invoice.seller.tradeName);
+  const first = invoices[0];
+  const last = invoices[invoices.length - 1];
+  if (invoices.length === 1) {
+    doc.setTitle(`Tax Invoice ${first.number}`);
+    doc.setSubject(`Tax invoice for order ${first.orderNumber}`);
+  } else {
+    doc.setTitle(`Tax Invoices (${invoices.length})`);
+    doc.setSubject(`Tax invoices ${first.number} to ${last.number}`);
+  }
+  doc.setAuthor(first.seller.legalName);
+  doc.setCreator(first.seller.tradeName);
+  doc.setProducer(first.seller.tradeName);
   doc.setCreationDate(new Date());
 
-  const w = new Writer(doc, regular, bold, new Set(regular.getCharacterSet()));
+  const glyphs = new Set(regular.getCharacterSet());
+  for (const invoice of invoices) drawInvoice(new Writer(doc, regular, bold, glyphs), invoice, logo);
+  return doc.save();
+}
+
+/** One tax invoice as PDF bytes. */
+export function renderInvoicePdf(invoice: Invoice): Promise<Uint8Array> {
+  return renderInvoicesPdf([invoice]);
+}
+
+/** Draws one invoice from a fresh page onwards (its page numbers count only its own pages). */
+function drawInvoice(w: Writer, invoice: Invoice, logo: Logo) {
   let y = drawTopOfFirstPage(w, invoice, logo);
 
   // ----- items --------------------------------------------------------------------------------
@@ -513,7 +534,6 @@ export async function renderInvoicePdf(invoice: Invoice): Promise<Uint8Array> {
   }
 
   drawFooters(w, invoice);
-  return doc.save();
 }
 
 /** "CDC/26-27/00001" → "Invoice-CDC-26-27-00001.pdf" */
@@ -521,15 +541,25 @@ export function invoiceFileName(invoice: Pick<Invoice, "number">) {
   return `Invoice-${invoice.number.replace(/[^A-Za-z0-9-]+/g, "-")}.pdf`;
 }
 
-/** The invoice as a PDF download (never cached: it carries the customer's address). */
-export async function invoicePdfResponse(invoice: Invoice): Promise<Response> {
-  const pdf = await renderInvoicePdf(invoice);
+/** A PDF download (never cached: invoices carry customers' addresses). */
+function pdfDownload(pdf: Uint8Array, fileName: string, headers: Record<string, string> = {}) {
   return new Response(new Blob([pdf.slice()], { type: "application/pdf" }), {
     headers: {
       "content-type": "application/pdf",
-      "content-disposition": `attachment; filename="${invoiceFileName(invoice)}"`,
+      "content-disposition": `attachment; filename="${fileName}"`,
       "cache-control": "private, no-store",
       "x-robots-tag": "noindex",
+      ...headers,
     },
   });
+}
+
+/** One invoice as a PDF download. */
+export async function invoicePdfResponse(invoice: Invoice): Promise<Response> {
+  return pdfDownload(await renderInvoicePdf(invoice), invoiceFileName(invoice));
+}
+
+/** Several invoices merged into one PDF download; `x-invoice-count` says how many it holds. */
+export async function invoicesPdfResponse(invoices: Invoice[], fileName: string): Promise<Response> {
+  return pdfDownload(await renderInvoicesPdf(invoices), fileName, { "x-invoice-count": String(invoices.length) });
 }
