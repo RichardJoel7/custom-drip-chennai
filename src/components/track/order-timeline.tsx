@@ -4,6 +4,7 @@ import type { OrderStatus, PaymentStatus } from "@/types";
 const TIMELINE_STEPS: { key: OrderStatus; label: string }[] = [
   { key: "new", label: "Order Placed" },
   { key: "payment_confirmed", label: "Payment Confirmed" },
+  { key: "packed", label: "Packed" },
   { key: "shipped", label: "Shipped" },
   { key: "delivered", label: "Delivered" },
 ];

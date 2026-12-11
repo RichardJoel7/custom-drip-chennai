@@ -13,11 +13,17 @@ export function PaymentBadge({ status }: { status: PaymentStatus }) {
   return <Badge tone={tone}>{PAYMENT_STATUS_LABELS[status]}</Badge>;
 }
 
-/** Lime = paid and waiting to ship, black = on its way, green = delivered. */
+/** Lime = paid and waiting to ship (outlined once packed), black = on its way, green = delivered. */
 export function OrderStatusBadge({ status }: { status: OrderStatus }) {
   switch (status) {
     case "payment_confirmed":
       return <Badge tone="accent">{ORDER_STATUS_LABELS[status]}</Badge>;
+    case "packed":
+      return (
+        <Badge tone="accent" className="border border-foreground! py-0.5">
+          {ORDER_STATUS_LABELS[status]}
+        </Badge>
+      );
     case "shipped":
       return <Badge className="bg-foreground text-background">{ORDER_STATUS_LABELS[status]}</Badge>;
     case "delivered":

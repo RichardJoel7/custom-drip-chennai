@@ -57,12 +57,19 @@ export async function queueOrderEmails(kind: OrderEmailKind, orderIds: string[])
   if (ids.length === 0) return 0;
   const supabase = createAdminClient();
 
-  const { data: waiting, error: lookupError } = await supabase
-    .from("email_queue")
-    .select("order_id")
-    .eq("kind", kind)
-    .eq("status", "pending")
-    .in("order_id", ids);
+  // asked 100 ids at a time, so a big bulk update doesn't make one over-long request
+  const lookups = await Promise.all(
+    Array.from({ length: Math.ceil(ids.length / 100) }, (_, i) =>
+      supabase
+        .from("email_queue")
+        .select("order_id")
+        .eq("kind", kind)
+        .eq("status", "pending")
+        .in("order_id", ids.slice(i * 100, i * 100 + 100))
+    )
+  );
+  const lookupError = lookups.find((lookup) => lookup.error)?.error ?? null;
+  const waiting = lookups.flatMap((lookup) => lookup.data ?? []);
 
   if (lookupError) {
     // 0022_email_queue.sql isn't on this database yet: send without the table, still spaced out.

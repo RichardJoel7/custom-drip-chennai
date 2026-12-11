@@ -7,6 +7,8 @@ import { syncOnlinePayment } from "@/services/payments";
 import type { OrderStatus, PaymentStatus } from "@/types";
 
 const GENERIC_ERROR = "Something went wrong. Please try again.";
+/** 23514: the database doesn't allow "packed" yet. */
+const PACKED_NOT_READY = "Run 0026_packed_status.sql in the Supabase SQL Editor first.";
 
 export async function updateOrderStatus(
   orderId: string,
@@ -22,7 +24,7 @@ export async function updateOrderStatus(
 
   const { error } = await supabase.from("orders").update({ order_status: status }).eq("id", orderId);
 
-  if (error) return { error: GENERIC_ERROR };
+  if (error) return { error: status === "packed" && error.code === "23514" ? PACKED_NOT_READY : GENERIC_ERROR };
 
   revalidatePath("/admin/orders");
   revalidatePath(`/admin/orders/${orderId}`);
@@ -164,10 +166,12 @@ export async function updateShipment(
 
 // ----- Bulk status change from the Orders list -----------------------------------------------
 
-export type BulkOrderStatus = "payment_confirmed" | "shipped" | "delivered" | "cancelled";
+export type BulkOrderStatus = "payment_confirmed" | "packed" | "shipped" | "delivered" | "cancelled";
 
-const BULK_STATUSES: BulkOrderStatus[] = ["payment_confirmed", "shipped", "delivered", "cancelled"];
-const MAX_BULK_ORDERS = 100;
+const BULK_STATUSES: BulkOrderStatus[] = ["payment_confirmed", "packed", "shipped", "delivered", "cancelled"];
+/** As many as "Show all" lists; the database is asked about them 100 at a time. */
+const MAX_BULK_ORDERS = 1000;
+const ID_BATCH = 100;
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export interface BulkUpdateResult {
@@ -184,8 +188,15 @@ export interface BulkUpdateResult {
 
 type BulkRow = { id: string; payment_status: PaymentStatus; order_status: OrderStatus; shipped_at?: string | null };
 
+/** [a, b, c, d, e] → [[a, b], [c, d], [e]]: keeps each request's list of ids short. */
+function batches<T>(list: T[], size = ID_BATCH): T[][] {
+  const out: T[][] = [];
+  for (let i = 0; i < list.length; i += size) out.push(list.slice(i, i + size));
+  return out;
+}
+
 /**
- * Moves many orders to one status. Shipped / Delivered / Payment Confirmed apply only to paid
+ * Moves many orders to one status. Packed / Shipped / Delivered / Payment Confirmed apply only to paid
  * orders that aren't cancelled; Cancel applies to any. Orders that just shipped get their
  * shipping email through the queue (one at a time), with their tracking link.
  */
@@ -201,16 +212,25 @@ export async function bulkUpdateOrderStatus(orderIds: string[], status: BulkOrde
   if (ids.length > MAX_BULK_ORDERS) return { ...nothing, error: `Update up to ${MAX_BULK_ORDERS} orders at a time.` };
 
   // shipped_at exists once 0017_shipping_labels.sql has run
+  const read = async (columns: string) => {
+    const results = await Promise.all(
+      batches(ids).map((batch) => supabase.from("orders").select(columns).in("id", batch))
+    );
+    const failed = results.find((result) => result.error);
+    return failed
+      ? { rows: null, error: failed.error }
+      : { rows: results.flatMap((result) => (result.data ?? []) as unknown as BulkRow[]), error: null };
+  };
   let rows: BulkRow[];
   let hasShipDate = true;
-  const withShipDate = await supabase.from("orders").select("id, payment_status, order_status, shipped_at").in("id", ids);
+  const withShipDate = await read("id, payment_status, order_status, shipped_at");
   if (withShipDate.error) {
     hasShipDate = false;
-    const plain = await supabase.from("orders").select("id, payment_status, order_status").in("id", ids);
-    if (plain.error) return { ...nothing, error: GENERIC_ERROR };
-    rows = (plain.data ?? []) as BulkRow[];
+    const plain = await read("id, payment_status, order_status");
+    if (plain.error || !plain.rows) return { ...nothing, error: GENERIC_ERROR };
+    rows = plain.rows;
   } else {
-    rows = (withShipDate.data ?? []) as BulkRow[];
+    rows = withShipDate.rows ?? [];
   }
 
   const allowed = (row: BulkRow) =>
@@ -228,14 +248,18 @@ export async function bulkUpdateOrderStatus(orderIds: string[], status: BulkOrde
     const plainIds = toMove.filter((row) => !needShipDateIds.has(row.id)).map((row) => row.id);
 
     const results = await Promise.all([
-      needShipDate.length > 0
-        ? supabase.from("orders").update({ order_status: status, shipped_at: now }).in("id", [...needShipDateIds])
-        : null,
-      plainIds.length > 0 ? supabase.from("orders").update({ order_status: status }).in("id", plainIds) : null,
+      ...batches([...needShipDateIds]).map((batch) =>
+        supabase.from("orders").update({ order_status: status, shipped_at: now }).in("id", batch)
+      ),
+      ...batches(plainIds).map((batch) => supabase.from("orders").update({ order_status: status }).in("id", batch)),
     ]);
-    if (results.some((result) => result?.error)) {
+    const failed = results.find((result) => result.error);
+    if (failed) {
       revalidatePath("/admin", "layout");
-      return { ...nothing, error: GENERIC_ERROR };
+      return {
+        ...nothing,
+        error: status === "packed" && failed.error?.code === "23514" ? PACKED_NOT_READY : GENERIC_ERROR,
+      };
     }
   }
 

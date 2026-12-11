@@ -42,7 +42,7 @@ export async function getLabelQueue(): Promise<LabelQueue> {
   const { data, error } = await supabase
     .from("orders")
     .select(ORDER_SELECT)
-    .in("order_status", ["payment_confirmed", "shipped", "delivered"])
+    .in("order_status", ["payment_confirmed", "packed", "shipped", "delivered"])
     .order("created_at", { ascending: false })
     .limit(500);
 
@@ -53,9 +53,9 @@ export async function getLabelQueue(): Promise<LabelQueue> {
     toPrint: orders
       .filter((o) => o.order_status === "shipped" && !o.label_printed_at)
       .sort((a, b) => newestFirst(a.shipped_at, b.shipped_at)),
-    notShipped: orders.filter((o) => o.order_status === "payment_confirmed"),
+    notShipped: orders.filter((o) => o.order_status === "payment_confirmed" || o.order_status === "packed"),
     printed: orders
-      .filter((o) => o.label_printed_at && o.order_status !== "payment_confirmed")
+      .filter((o) => o.label_printed_at && o.order_status !== "payment_confirmed" && o.order_status !== "packed")
       .sort((a, b) => newestFirst(a.label_printed_at, b.label_printed_at))
       .slice(0, PRINTED_SHOWN),
   };

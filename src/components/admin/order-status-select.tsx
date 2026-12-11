@@ -6,7 +6,7 @@ import { updateOrderStatus } from "@/app/admin/(dashboard)/orders/actions";
 import { ORDER_STATUS_LABELS } from "@/types";
 import type { OrderStatus } from "@/types";
 
-const STATUS_OPTIONS: OrderStatus[] = ["new", "payment_confirmed", "shipped", "delivered", "cancelled"];
+const STATUS_OPTIONS: OrderStatus[] = ["new", "payment_confirmed", "packed", "shipped", "delivered", "cancelled"];
 
 export function OrderStatusSelect({
   orderId,

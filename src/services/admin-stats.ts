@@ -229,8 +229,10 @@ export interface DashboardData {
   allTimeOrders: number;
   /** UPI payments waiting for someone to check them. */
   pendingPayments: number;
-  /** Paid, not shipped yet. */
+  /** Paid, not packed yet. */
   toFulfill: number;
+  /** Packed, waiting for the courier (0026). */
+  packed: number;
   /** Shipped orders whose label isn't printed; null before 0017_shipping_labels.sql. */
   labelsToPrint: number | null;
   /** Cash on Delivery orders paid in advance, not delivered yet: the cash couriers still owe. Null before 0023. */
@@ -355,11 +357,12 @@ export async function getDashboardData(range: DashboardRange): Promise<Dashboard
   const count = () => supabase.from("orders").select("id", { count: "exact", head: true });
 
   // The attention counts are live queues — what needs doing now — so they ignore the period.
-  const [rows, allTimeRes, pendingRes, toFulfillRes, labelsRes, recentRes, codRes, refundsDue] = await Promise.all([
+  const [rows, allTimeRes, pendingRes, toFulfillRes, packedRes, labelsRes, recentRes, codRes, refundsDue] = await Promise.all([
     ordersBetween(supabase, range.compareStart, range.end),
     count().not("payment_status", "in", "(awaiting_payment,failed)"),
     count().eq("payment_status", "pending_verification"),
     count().eq("order_status", "payment_confirmed"),
+    count().eq("order_status", "packed"),
     count().eq("order_status", "shipped").is("label_printed_at", null),
     supabase
       .from("orders")
@@ -372,7 +375,7 @@ export async function getDashboardData(range: DashboardRange): Promise<Dashboard
       .select("cod_amount")
       .eq("payment_type", "cod")
       .eq("payment_status", "paid")
-      .in("order_status", ["payment_confirmed", "shipped"])
+      .in("order_status", ["payment_confirmed", "packed", "shipped"])
       .limit(1000),
     countRefundsDue(supabase),
   ]);
@@ -416,6 +419,7 @@ export async function getDashboardData(range: DashboardRange): Promise<Dashboard
     allTimeOrders: allTimeRes.count ?? 0,
     pendingPayments: pendingRes.count ?? 0,
     toFulfill: toFulfillRes.count ?? 0,
+    packed: packedRes.count ?? 0,
     labelsToPrint: labelsRes.error ? null : (labelsRes.count ?? 0),
     codToCollect: codRes.error
       ? null

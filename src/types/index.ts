@@ -16,17 +16,18 @@ export type PaymentMethod = "upi_manual" | "cashfree";
  */
 export type PaymentType = "prepaid" | "cod";
 
-// Deliberately kept minimal for a two-person team: New -> Payment Confirmed -> Shipped ->
-// Delivered (or Cancelled). Payment confirmation and shipping each automatically email the
-// customer (see src/services/notifications.ts) — there's no separate Processing/Printing/
-// Packed step to remember to click through.
-export type OrderStatus = "new" | "payment_confirmed" | "shipped" | "delivered" | "cancelled";
+// Kept minimal for a two-person team: New -> Payment Confirmed -> Packed -> Shipped -> Delivered
+// (or Cancelled). Payment confirmation and shipping each automatically email the customer (see
+// src/services/notifications.ts); Packed is optional and silent, it only shows on the tracking page.
+/** "packed" exists once 0026_packed_status.sql has run. */
+export type OrderStatus = "new" | "payment_confirmed" | "packed" | "shipped" | "delivered" | "cancelled";
 
-export const ORDER_STATUS_SEQUENCE: OrderStatus[] = ["new", "payment_confirmed", "shipped", "delivered"];
+export const ORDER_STATUS_SEQUENCE: OrderStatus[] = ["new", "payment_confirmed", "packed", "shipped", "delivered"];
 
 export const ORDER_STATUS_LABELS: Record<OrderStatus, string> = {
   new: "New",
   payment_confirmed: "Payment Confirmed",
+  packed: "Packed",
   shipped: "Shipped",
   delivered: "Delivered",
   cancelled: "Cancelled",

@@ -15,6 +15,7 @@ import { formatDate, formatPrice } from "@/lib/utils/format";
 import type { AdminOrderRow } from "@/services/orders";
 
 const BULK_ACTIONS: { status: BulkOrderStatus; label: string }[] = [
+  { status: "packed", label: "Packed" },
   { status: "shipped", label: "Shipped" },
   { status: "delivered", label: "Delivered" },
   { status: "payment_confirmed", label: "Payment Confirmed" },
@@ -36,7 +37,7 @@ function plural(count: number, word: string) {
   return `${count} ${count === 1 ? word : `${word}s`}`;
 }
 
-/** Shipped / Delivered / Payment Confirmed only apply to paid orders that aren't cancelled. */
+/** Packed / Shipped / Delivered / Payment Confirmed only apply to paid orders that aren't cancelled. */
 function canMove(order: AdminOrderRow, status: BulkOrderStatus) {
   return status === "cancelled" || (order.payment_status === "paid" && order.order_status !== "cancelled");
 }
@@ -49,12 +50,14 @@ function confirmText(status: BulkOrderStatus, picked: AdminOrderRow[]) {
   }
   const skipNote = skipped > 0 ? ` ${plural(skipped, "order")} not paid yet or cancelled will be skipped.` : "";
   switch (status) {
+    case "packed":
+      return `Mark ${count} as Packed? Customers see "Packed" on their tracking page; they aren't emailed.${skipNote}`;
     case "shipped":
       return `Mark ${count} as Shipped? Each customer gets a shipping email with their tracking link, sent one by one. Add courier and tracking numbers on an order first if you want them in its email.${skipNote}`;
     case "delivered":
       return `Mark ${count} as Delivered? Customers aren't emailed.${skipNote}`;
     case "payment_confirmed":
-      return `Move ${count} back to Payment Confirmed (still to ship)? Customers aren't emailed.${skipNote}`;
+      return `Move ${count} back to Payment Confirmed (not packed yet)? Customers aren't emailed.${skipNote}`;
     case "cancelled": {
       // What happens to money already paid: prepaid is owed back, a COD advance is kept.
       const paid = picked.filter((order) => order.payment_status === "paid" && order.order_status !== "cancelled");
@@ -133,8 +136,12 @@ export function OrdersTable({ orders }: { orders: AdminOrderRow[] }) {
     setMessage(null);
     setDownloading(true);
     try {
-      const ids = withInvoice.map((order) => order.id).join(",");
-      const res = await fetch(`/admin/orders/invoices?ids=${ids}`, { cache: "no-store" });
+      const res = await fetch("/admin/orders/invoices", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ ids: withInvoice.map((order) => order.id) }),
+        cache: "no-store",
+      });
       if (!res.ok) {
         setMessage({ tone: "error", text: (await res.text()).slice(0, 200) || "Couldn't make the invoices." });
         return;

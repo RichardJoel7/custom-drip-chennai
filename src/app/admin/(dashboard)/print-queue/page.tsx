@@ -22,7 +22,7 @@ export default async function PrintQueuePage() {
     <div>
       <h1 className="font-display text-3xl tracking-wide">PRINT QUEUE</h1>
       <p className="mt-1 text-sm text-muted-foreground">
-        Orders with confirmed payment — print, pack, then enter shipping details to notify the customer.
+        Orders with confirmed payment — print and pack them, then mark them Packed (they leave this list) or enter shipping details to notify the customer.
       </p>
 
       {orders.length === 0 ? (
