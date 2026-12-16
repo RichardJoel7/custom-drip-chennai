@@ -44,9 +44,16 @@ export interface HalftoneSettings {
   midtones: number;
   /** 0…100 */
   sharpen: number;
-  /** Lighter tones than this (%) get no dot at all: tiny dots don't hold glue powder or screen mesh. */
+  /**
+   * Tones this close to the shirt's lightness (% of the way to the farthest) get no ink, so the
+   * shirt shows through: on a black shirt, the darks. Not used by full-colour screen printing.
+   */
+  knockout: number;
+  /** Tones this far from the shirt (%) print solid: the dots have grown until they join. */
+  solid: number;
+  /** No dot is smaller than this (%): lighter tones get fewer dots of this size (tiny dots don't hold). */
   minDot: number;
-  /** Dots never grow past this (%): keeps the print breathable, and dots from clogging into solid. */
+  /** Dots never grow past this (%): 100 lets the lightest areas print solid. */
   maxDot: number;
   /** Shrinks midtone dots (%) to make up for dots spreading when printed. */
   dotGain: number;
@@ -86,6 +93,24 @@ export const LPI_PRESETS: Record<PrintMethod, number[]> = {
   screen: [35, 45, 55, 65],
 };
 
+/** The "Make it realistic" sliders' starting points for each method. */
+export function adjustmentsFor(method: PrintMethod) {
+  const dtf = method === "dtf";
+  return {
+    brightness: 0,
+    midtones: 0,
+    // DTF: the classic DTF halftone look (photo colours in round dots, darks left to the shirt,
+    // highlights solid, any dot size). Screen: dots that hold on the mesh and allow for the press.
+    contrast: dtf ? 0 : 10,
+    sharpen: dtf ? 0 : 30,
+    knockout: 10,
+    solid: 80,
+    minDot: dtf ? 0 : 10,
+    maxDot: dtf ? 100 : 95,
+    dotGain: dtf ? 0 : 15,
+  };
+}
+
 /** Starting points from DTF and screen printing guides; tune them with a test print. */
 export function defaultsFor(method: PrintMethod, base?: Partial<HalftoneSettings>): HalftoneSettings {
   const dtf = method === "dtf";
@@ -96,21 +121,15 @@ export function defaultsFor(method: PrintMethod, base?: Partial<HalftoneSettings
     widthIn: 10,
     heightIn: 12,
     shape: "round",
-    brightness: 0,
-    contrast: 10,
-    midtones: 0,
-    sharpen: 30,
     underbase: true,
     underbaseChoke: 8,
     angles: { ...SCREEN_ANGLES },
     ...base,
+    ...adjustmentsFor(method),
     method,
     dpi: dtf ? 300 : 600,
     lpi: dtf ? 35 : 45,
-    angle: dtf ? 45 : 22.5,
-    minDot: dtf ? 8 : 10,
-    maxDot: dtf ? 90 : 95,
-    dotGain: dtf ? 10 : 15,
+    angle: 22.5,
   };
 }
 

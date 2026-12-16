@@ -5,8 +5,9 @@ import { Button } from "@/components/ui/button";
 import { Select } from "@/components/ui/input";
 import { Toggle } from "@/components/ui/toggle";
 import { BACKGROUND_REMOVER_URL } from "@/lib/custom/background-remover";
-import type { ExportTarget, PlaneInfo, WorkerRequest, WorkerResponse } from "@/lib/halftone/halftone.worker";
+import type { ExportTarget, PlaneInfo, RenderJob, RenderResult, WorkerRequest, WorkerResponse } from "@/lib/halftone/halftone.worker";
 import {
+  adjustmentsFor,
   clampNumber,
   defaultsFor,
   INK_COLOURS,
@@ -24,12 +25,10 @@ import {
   type SizeUnit,
 } from "@/lib/halftone/settings";
 import { cn } from "@/lib/utils/cn";
+import { HalftoneViewer } from "./halftone-viewer";
 
-/** The preview works at up to this many pixels, then averages down to the size it's shown. */
-const PREVIEW_PIXELS = 12_000_000;
 /** Big photos are scaled to this before halftoning: dots are far coarser than this anyway. */
 const SOURCE_MAX_SIDE = 1600;
-const ZOOM_SIZE = 360;
 const CM_PER_IN = 2.54;
 
 const SHAPES: { value: DotShape; label: string }[] = [
@@ -58,46 +57,42 @@ const round1 = (value: number) => Math.round(value * 10) / 10;
 /** Admin → Halftone Studio: any image → realistic halftone dots, as a DTF file or screen printing films. */
 export function HalftoneStudio() {
   const workerRef = useRef<Worker | null>(null);
-  const canvasRef = useRef<HTMLCanvasElement>(null);
-  const frameRef = useRef<HTMLDivElement>(null);
-  /** The preview's width on screen, in device pixels. */
-  const displayWidth = useRef(1200);
-  const zoomRef = useRef<HTMLCanvasElement>(null);
   const ids = useRef(0);
-  const inFlight = useRef(false);
-  const pending = useRef<HalftoneSettings | null>(null);
+  /** Drawings the viewer is waiting for, by request id. */
+  const renders = useRef(new Map<number, { resolve: (result: RenderResult) => void; reject: (error: Error) => void }>());
 
   const [settings, setSettings] = useState<HalftoneSettings>(() => defaultsFor("dtf"));
   const [image, setImage] = useState<{ name: string; url: string; width: number; height: number } | null>(null);
   const [unit, setUnit] = useState<SizeUnit>("in");
   const [lockAspect, setLockAspect] = useState(true);
-  const [preview, setPreview] = useState<{ dpi: number; inkCoverage: number; planes: PlaneInfo[] } | null>(null);
+  const [sourceVersion, setSourceVersion] = useState(0);
+  const [preview, setPreview] = useState<{ inkCoverage: number; planes: PlaneInfo[] } | null>(null);
   const [busy, setBusy] = useState(false);
   const [showOriginal, setShowOriginal] = useState(false);
-  const [zoomAt, setZoomAt] = useState<{ xIn: number; yIn: number } | null>(null);
   const [exporting, setExporting] = useState<Exporting>(null);
   const [error, setError] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);
-  const [frameWidth, setFrameWidth] = useState(0);
 
   const set = (patch: Partial<HalftoneSettings>) => setSettings((s) => ({ ...s, ...patch }));
 
-  const sendPreview = useCallback((s: HalftoneSettings) => {
-    const worker = workerRef.current;
-    if (!worker) return;
-    if (inFlight.current) {
-      pending.current = s; // only the latest settings matter
-      return;
-    }
-    inFlight.current = true;
-    setBusy(true);
-    worker.postMessage({
-      type: "preview",
-      id: ++ids.current,
-      settings: s,
-      maxPixels: PREVIEW_PIXELS,
-      displayWidth: displayWidth.current,
-    } satisfies WorkerRequest);
+  /** Draws part of the print in the worker, for the viewer. */
+  const render = useCallback(
+    (job: RenderJob) =>
+      new Promise<RenderResult>((resolve, reject) => {
+        const worker = workerRef.current;
+        if (!worker) {
+          reject(new Error("The preview isn't ready yet."));
+          return;
+        }
+        const id = ++ids.current;
+        renders.current.set(id, { resolve, reject });
+        worker.postMessage({ type: "render", id, ...job } satisfies WorkerRequest);
+      }),
+    []
+  );
+  const onRendered = useCallback((info: { inkCoverage: number; planes: PlaneInfo[] }) => {
+    setPreview(info);
+    setError(null);
   }, []);
 
   // the engine runs in its own thread
@@ -107,31 +102,10 @@ export function HalftoneStudio() {
     worker.onmessage = (event: MessageEvent<WorkerResponse>) => {
       const message = event.data;
       switch (message.type) {
-        case "preview": {
-          const canvas = canvasRef.current;
-          const ctx = canvas?.getContext("2d");
-          if (canvas && ctx) {
-            canvas.width = message.width;
-            canvas.height = message.height;
-            ctx.putImageData(new ImageData(new Uint8ClampedArray(message.buffer), message.width, message.height), 0, 0);
-          }
-          setPreview({ dpi: message.dpi, inkCoverage: message.inkCoverage, planes: message.planes });
-          setError(null);
-          inFlight.current = false;
-          const next = pending.current;
-          pending.current = null;
-          if (next) sendPreview(next);
-          else setBusy(false);
-          break;
-        }
-        case "zoom": {
-          const canvas = zoomRef.current;
-          const ctx = canvas?.getContext("2d");
-          if (canvas && ctx) {
-            canvas.width = message.width;
-            canvas.height = message.height;
-            ctx.putImageData(new ImageData(new Uint8ClampedArray(message.buffer), message.width, message.height), 0, 0);
-          }
+        case "render": {
+          const waiting = renders.current.get(message.id);
+          renders.current.delete(message.id);
+          waiting?.resolve(message);
           break;
         }
         case "progress":
@@ -141,51 +115,27 @@ export function HalftoneStudio() {
           save(message.blob, message.name);
           setExporting(null);
           break;
-        case "error":
+        case "error": {
           setError(message.message);
-          setExporting(null);
-          inFlight.current = false;
-          pending.current = null;
-          setBusy(false);
+          const waiting = renders.current.get(message.id);
+          if (waiting) {
+            renders.current.delete(message.id);
+            waiting.reject(new Error(message.message));
+          } else {
+            setExporting(null);
+          }
           break;
+        }
       }
     };
+    const waiting = renders.current;
     return () => {
       worker.terminate();
       workerRef.current = null;
+      for (const { reject } of waiting.values()) reject(new Error("The preview stopped."));
+      waiting.clear();
     };
-  }, [sendPreview]);
-
-  // the preview is drawn for its size on screen
-  useEffect(() => {
-    const frame = frameRef.current;
-    if (!image || !frame) return;
-    const observer = new ResizeObserver(([entry]) => {
-      const width = Math.round((entry.contentRect.width * window.devicePixelRatio) / 50) * 50;
-      if (width > 0 && width !== displayWidth.current) {
-        displayWidth.current = width;
-        setFrameWidth(width);
-      }
-    });
-    observer.observe(frame);
-    return () => observer.disconnect();
-  }, [image]);
-
-  // redraw shortly after the settings settle
-  useEffect(() => {
-    if (!image) return;
-    const timer = setTimeout(() => sendPreview(settings), 120);
-    return () => clearTimeout(timer);
-  }, [settings, image, frameWidth, sendPreview]);
-
-  // keep the 100% view in step
-  useEffect(() => {
-    if (!image || !zoomAt) return;
-    const timer = setTimeout(() => {
-      workerRef.current?.postMessage({ type: "zoom", id: ++ids.current, settings, xIn: zoomAt.xIn, yIn: zoomAt.yIn, size: ZOOM_SIZE } satisfies WorkerRequest);
-    }, 160);
-    return () => clearTimeout(timer);
-  }, [settings, image, zoomAt]);
+  }, []);
 
   useEffect(() => () => {
     if (image) URL.revokeObjectURL(image.url);
@@ -225,7 +175,7 @@ export function HalftoneStudio() {
         return { ...s, widthIn: clampNumber(widthIn, 1, 24), heightIn: clampNumber(heightIn, 1, 24) };
       });
       setImage({ name: file.name, url: URL.createObjectURL(file), width: bitmap.width, height: bitmap.height });
-      setZoomAt(null);
+      setSourceVersion((v) => v + 1);
       setError(null);
       bitmap.close();
     } catch {
@@ -261,16 +211,7 @@ export function HalftoneStudio() {
     set(lockAspect ? { heightIn: h, widthIn: clampNumber(round1(h * aspect), 1, 24) } : { heightIn: h });
   }
   function resetAdjustments() {
-    setSettings((s) => ({
-      ...defaultsFor(s.method, s),
-      brightness: 0,
-      contrast: 10,
-      midtones: 0,
-      sharpen: 30,
-      shape: "round",
-      underbaseChoke: 8,
-      angles: defaultsFor(s.method).angles,
-    }));
+    setSettings((s) => ({ ...s, ...adjustmentsFor(s.method) }));
   }
 
   const toUnit = (inches: number) => (unit === "in" ? round1(inches) : Math.round(inches * CM_PER_IN * 10) / 10);
@@ -279,6 +220,9 @@ export function HalftoneStudio() {
   const screen = settings.method === "screen";
   const mesh = meshFor(settings.lpi);
   const sameInk = settings.colour === "single" && settings.ink.toLowerCase() === settings.garment.toLowerCase();
+  const darkShirt = isDarkShirt(settings.garment);
+  // full-colour screen printing works out its own tones (CMYK + underbase)
+  const usesToneRange = !(screen && settings.colour === "full");
 
   return (
     <div className="mt-6 grid gap-6 lg:grid-cols-[minmax(0,380px)_minmax(0,1fr)]">
@@ -350,7 +294,7 @@ export function HalftoneStudio() {
                 ? "Full colour gives CMYK films (plus a white underbase on dark shirts). For very vivid photos on dark shirts, simulated-process software does better."
                 : "One film for one ink colour."
               : settings.colour === "full"
-                ? "Each dot keeps the photo's colour; the shirt shows through between them."
+                ? "Each dot shows the photo's own colours, like a stencil. The shirt shows through between the dots and in the tones closest to it."
                 : "Dots in one ink colour; the shirt shows through between them."}
           </p>
         </Card>
@@ -485,6 +429,28 @@ export function HalftoneStudio() {
         </Card>
 
         <Card title="Make it realistic">
+          {usesToneRange && (
+            <>
+              <Slider
+                label="Leave out near the shirt"
+                hint={`The ${darkShirt ? "darkest" : "lightest"} tones, this close to the shirt's colour, get no ink: the shirt shows through.`}
+                value={settings.knockout}
+                min={0}
+                max={50}
+                suffix="%"
+                onChange={(knockout) => set({ knockout, solid: Math.max(settings.solid, knockout + 10) })}
+              />
+              <Slider
+                label="Solid ink from"
+                hint={`Tones this far from the shirt print solid: the dots grow until they join. Lower = ${darkShirt ? "brighter" : "darker"}, punchier.`}
+                value={settings.solid}
+                min={30}
+                max={100}
+                suffix="%"
+                onChange={(solid) => set({ solid, knockout: Math.min(settings.knockout, solid - 10) })}
+              />
+            </>
+          )}
           <Slider label="Brightness" value={settings.brightness} min={-100} max={100} onChange={(brightness) => set({ brightness })} />
           <Slider label="Contrast" value={settings.contrast} min={-100} max={100} onChange={(contrast) => set({ contrast })} />
           <Slider label="Midtones" value={settings.midtones} min={-100} max={100} onChange={(midtones) => set({ midtones })} />
@@ -500,7 +466,7 @@ export function HalftoneStudio() {
           />
           <Slider
             label="Largest dot"
-            hint="Dots stop growing here: keeps the print breathable and dots from clogging."
+            hint="Dots stop growing here. 100% lets the brightest areas print solid; lower keeps small gaps everywhere (softer, and screen dots don't clog)."
             value={settings.maxDot}
             min={50}
             max={100}
@@ -540,70 +506,28 @@ export function HalftoneStudio() {
             </p>
           ) : (
             <>
-              <div
-                ref={frameRef}
-                className="relative mx-auto overflow-hidden rounded-lg"
-                style={{
-                  aspectRatio: `${settings.widthIn} / ${settings.heightIn}`,
-                  width: `min(100%, calc(70vh * ${settings.widthIn / settings.heightIn}))`,
-                  backgroundColor: settings.garment,
-                }}
-              >
-                <canvas
-                  ref={canvasRef}
-                  onClick={(e) => {
-                    const box = e.currentTarget.getBoundingClientRect();
-                    setZoomAt({
-                      xIn: ((e.clientX - box.left) / box.width) * settings.widthIn,
-                      yIn: ((e.clientY - box.top) / box.height) * settings.heightIn,
-                    });
-                  }}
-                  aria-label="Halftone preview: click to see the dots at full size"
-                  className="absolute inset-0 h-full w-full cursor-zoom-in"
-                />
-                {showOriginal && (
-                  // eslint-disable-next-line @next/next/no-img-element -- a local object URL of the chosen file
-                  <img src={image.url} alt="The original image" className="pointer-events-none absolute inset-0 h-full w-full object-contain" />
+              <HalftoneViewer
+                settings={settings}
+                image={image}
+                sourceVersion={sourceVersion}
+                showOriginal={showOriginal}
+                render={render}
+                onRendered={onRendered}
+                onBusy={setBusy}
+              />
+              <p className="mt-3 text-xs text-muted-foreground">
+                {preview && (
+                  <>
+                    Ink covers <span className="font-semibold text-foreground">{Math.round(preview.inkCoverage * 100)}%</span> of
+                    the design; the shirt shows through the rest.{" "}
+                  </>
                 )}
-                {zoomAt && !showOriginal && (
-                  <span
-                    aria-hidden
-                    className="pointer-events-none absolute h-6 w-6 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-accent! shadow"
-                    style={{ left: `${(zoomAt.xIn / settings.widthIn) * 100}%`, top: `${(zoomAt.yIn / settings.heightIn) * 100}%` }}
-                  />
-                )}
-              </div>
-              {preview && (
-                <p className="mt-3 text-xs text-muted-foreground">
-                  Ink covers <span className="font-semibold text-foreground">{Math.round(preview.inkCoverage * 100)}%</span> of
-                  the design; the shirt shows through the rest. Preview at {preview.dpi} DPI; click it to see the dots at full
-                  print size.
-                </p>
-              )}
+                Scroll or pinch to zoom, drag to move; 1:1 shows the file&apos;s own pixels.
+                {settings.dotGain > 0 && ` Dots are shown grown by the ${settings.dotGain}% dot gain, as printed.`}
+              </p>
             </>
           )}
         </div>
-
-        {image && zoomAt && (
-          <div className="rounded-2xl border border-border p-3 sm:p-4">
-            <div className="mb-2 flex items-center justify-between gap-2">
-              <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-                The file&apos;s dots · 100% · {settings.dpi} DPI
-              </p>
-              <button type="button" onClick={() => setZoomAt(null)} className="text-xs font-semibold underline underline-offset-2">
-                Close
-              </button>
-            </div>
-            <canvas
-              ref={zoomRef}
-              width={ZOOM_SIZE}
-              height={ZOOM_SIZE}
-              className="mx-auto block max-w-full rounded-lg"
-              style={{ width: ZOOM_SIZE, imageRendering: "pixelated" }}
-              aria-label="The dots at full print size"
-            />
-          </div>
-        )}
 
         {image && (
           <div className="rounded-2xl border border-border p-3 sm:p-4">

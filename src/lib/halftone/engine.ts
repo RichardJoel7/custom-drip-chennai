@@ -14,10 +14,15 @@ export interface SourceImage {
   data: Uint8ClampedArray | Uint8Array;
 }
 
-/** Summed-area tables (colour premultiplied by alpha): the average of any box in constant time. */
+/**
+ * The image's pixels, plus summed-area tables (colour premultiplied by alpha): the average of any
+ * box in constant time.
+ */
 export interface PreparedSource {
   width: number;
   height: number;
+  /** RGBA, 4 bytes a pixel: the colours inside full-colour dots. */
+  data: Uint8ClampedArray | Uint8Array;
   r: Uint32Array;
   g: Uint32Array;
   b: Uint32Array;
@@ -26,9 +31,17 @@ export interface PreparedSource {
 
 export type Rgb = [number, number, number];
 
-/** One ink's dots: a grid of cells at the ink's angle, each with its dot size (and colour). */
+/** Full-colour DTF: each dot shows the photo itself, through the dot like a stencil. */
+export interface PhotoColours {
+  source: PreparedSource;
+  place: Placement;
+  /** The brightness/contrast/midtones curve, applied to the photo's colours too. */
+  curve: (v: number) => number;
+}
+
+/** One ink's dots: a grid of cells at the ink's angle, each with its dot size. */
 export interface Plane {
-  key: "ink" | "dots" | "w" | "c" | "m" | "y" | "k";
+  key: "ink" | "photo" | "w" | "c" | "m" | "y" | "k";
   label: string;
   angle: number;
   cos: number;
@@ -40,8 +53,8 @@ export interface Plane {
   ni: number;
   nj: number;
   cov: Uint8Array;
-  /** Full-colour dots: each cell's colour (RGB). Otherwise the plane's ink is used. */
-  rgb: Uint8Array | null;
+  /** Full-colour DTF: the dots show the photo's colours. Otherwise they're the plane's ink. */
+  photo: PhotoColours | null;
   ink: Rgb;
   /** cover: the ink hides what's under it; multiply: a transparent process ink on top. */
   blend: "cover" | "multiply";
@@ -97,7 +110,46 @@ export function prepareSource(src: SourceImage): PreparedSource {
       a[row + x + 1] = a[above + x + 1] + sa;
     }
   }
-  return { width: w, height: h, r, g, b, a };
+  return { width: w, height: h, data, r, g, b, a };
+}
+
+/**
+ * The photo's colour (0…255, through the tone curve) at a point in inches, blended from the four
+ * nearest pixels. False outside the photo or where it's mostly transparent: dots stop crisply
+ * at its edges.
+ */
+function samplePhoto(photo: PhotoColours, xIn: number, yIn: number, out: Float64Array) {
+  const { source, place, curve } = photo;
+  const { width: w, height: h, data } = source;
+  const sx = (xIn - place.x) * place.pxPerIn - 0.5;
+  const sy = (yIn - place.y) * place.pxPerIn - 0.5;
+  if (sx < -0.5 || sy < -0.5 || sx > w - 0.5 || sy > h - 0.5) return false;
+  const x0 = Math.floor(sx);
+  const y0 = Math.floor(sy);
+  const fx = sx - x0;
+  const fy = sy - y0;
+  let r = 0;
+  let g = 0;
+  let b = 0;
+  let a = 0;
+  for (let j = 0; j < 2; j++) {
+    const yy = Math.min(h - 1, Math.max(0, y0 + j));
+    const wy = j ? fy : 1 - fy;
+    for (let i = 0; i < 2; i++) {
+      const xx = Math.min(w - 1, Math.max(0, x0 + i));
+      const p = (yy * w + xx) * 4;
+      const weight = data[p + 3] * wy * (i ? fx : 1 - fx);
+      r += data[p] * weight;
+      g += data[p + 1] * weight;
+      b += data[p + 2] * weight;
+      a += weight;
+    }
+  }
+  if (a < 127.5) return false;
+  out[0] = curve(r / a / 255) * 255;
+  out[1] = curve(g / a / 255) * 255;
+  out[2] = curve(b / a / 255) * 255;
+  return true;
 }
 
 /**
@@ -176,8 +228,36 @@ export function singleInkCoverage(p: ArrayLike<number>, garment: Rgb, ink: Rgb) 
 }
 
 /**
- * Full-colour dots on a shirt: the smallest dot (0…1) and its colour such that, seen from a
- * distance, dot and shirt together match the image's colour. Colours close to the shirt's need
+ * How much of its cell a round dot covers once grown to t (0…1) of its full size: a circle up to
+ * 78.5%, then it meets its neighbours and the corners close in, solid at 1. The curve of classic
+ * halftone filters: midtones well covered, highlights rolling smoothly into solid.
+ */
+export function roundDotCoverage(t: number) {
+  if (t <= 0) return 0;
+  if (t >= 1) return 1;
+  const r2 = t / 2; // radius² in cells: at t = 1 the circle reaches the cell's corners
+  if (r2 <= 0.25) return Math.PI * r2;
+  const r = Math.sqrt(r2);
+  const angle = Math.acos(0.5 / r);
+  return Math.min(1, Math.PI * r2 - 4 * r2 * (angle - Math.sin(angle) * Math.cos(angle)));
+}
+
+/** How far a lightness is from the shirt's, 0…1: on a black shirt light is far, on a white one dark. */
+export function shirtDistance(lum: number, shirtLum: number) {
+  return Math.abs(lum - shirtLum) / Math.max(shirtLum, 1 - shirtLum, 1e-6);
+}
+
+/** Distance from the shirt (0…1) → ink coverage: none close to the shirt, solid far from it. */
+export function toneRange(d: number, s: Pick<HalftoneSettings, "knockout" | "solid">) {
+  const lo = s.knockout / 100;
+  const hi = Math.max(lo + 0.01, s.solid / 100);
+  return roundDotCoverage((d - lo) / (hi - lo));
+}
+
+/**
+ * Screen printing in full colour on a dark shirt: the smallest white underbase dot (0…1) and the
+ * colour the inks on it must make so that, seen from a distance, dot and shirt together match the
+ * image's colour. Colours close to the shirt's need
  * almost no ink, so the shirt shows through (on black, a dark grey is a small white dot).
  * No ink is darker than black ink, so anything darker than both the shirt and black ink is
  * left to the shirt (on a black shirt, black areas get no ink at all).
@@ -255,8 +335,8 @@ function spotValue(shape: number, u: number, v: number) {
   const au = u < 0 ? -u : u;
   const av = v < 0 ? -v : v;
   switch (shape) {
-    case 0: // round: a circle, a checkerboard at 50%, then round holes
-      return au + av <= 0.5 ? u * u + v * v : 0.5 - ((0.5 - au) * (0.5 - au) + (0.5 - av) * (0.5 - av));
+    case 0: // round: circles that grow until they touch, leaving star-shaped gaps that close last
+      return u * u + v * v;
     case 1: // ellipse: dots that chain along the angle
       return u * u + v * v * 1.8;
     case 2: // square
@@ -289,7 +369,7 @@ function thresholds(shape: number) {
 
 // ----- planes ----------------------------------------------------------------------------------
 
-type PlaneSpec = Pick<Plane, "key" | "label" | "angle" | "ink" | "blend"> & { colour?: boolean };
+type PlaneSpec = Pick<Plane, "key" | "label" | "angle" | "ink" | "blend"> & { photo?: boolean };
 
 /** Which inks the settings print, in printing order. */
 export function planeSpecs(s: HalftoneSettings): PlaneSpec[] {
@@ -297,7 +377,7 @@ export function planeSpecs(s: HalftoneSettings): PlaneSpec[] {
     return [{ key: "ink", label: "Ink", angle: s.angle, ink: hexToRgb(s.ink), blend: "cover" }];
   }
   if (s.method === "dtf") {
-    return [{ key: "dots", label: "Colour dots", angle: s.angle, ink: WHITE, blend: "cover", colour: true }];
+    return [{ key: "photo", label: "Photo dots", angle: s.angle, ink: WHITE, blend: "cover", photo: true }];
   }
   return [
     ...(s.underbase ? [{ key: "w", label: "White underbase", angle: s.angles.w, ink: WHITE, blend: "cover" } as PlaneSpec] : []),
@@ -316,6 +396,7 @@ export function buildPlanes(ps: PreparedSource, s: HalftoneSettings): Plane[] {
   const sharpen = (s.sharpen / 100) * 1.5;
   const garment = hexToRgb(s.garment);
   const ink = hexToRgb(s.ink);
+  const shirtLum = (WEIGHTS[0] * garment[0] + WEIGHTS[1] * garment[1] + WEIGHTS[2] * garment[2]) / 255;
   const half = Math.max(0.5, 0.5 * cell * place.pxPerIn);
   const wide = half * 3;
   const near = new Float64Array(4);
@@ -352,7 +433,6 @@ export function buildPlanes(ps: PreparedSource, s: HalftoneSettings): Plane[] {
     const ni = Math.floor(umax) + 2 - i0;
     const nj = Math.floor(vmax) + 2 - j0;
     const cov = new Uint8Array(ni * nj);
-    const rgb = spec.colour ? new Uint8Array(ni * nj * 3) : null;
 
     for (let j = 0; j < nj; j++) {
       for (let i = 0; i < ni; i++) {
@@ -379,14 +459,14 @@ export function buildPlanes(ps: PreparedSource, s: HalftoneSettings): Plane[] {
         const at = j * ni + i;
         switch (spec.key) {
           case "ink":
-            c = singleInkCoverage(colour, garment, ink) * alpha;
+            c = toneRange(singleInkCoverage(colour, garment, ink), s) * alpha;
             break;
-          case "dots":
-            c = knockout(colour, garment, dot) * alpha;
-            rgb![at * 3] = Math.round(dot[0] * 255);
-            rgb![at * 3 + 1] = Math.round(dot[1] * 255);
-            rgb![at * 3 + 2] = Math.round(dot[2] * 255);
+          case "photo": {
+            // the dot's size from the area's lightness; its edge follows the photo's own (when drawn)
+            const lum = WEIGHTS[0] * colour[0] + WEIGHTS[1] * colour[1] + WEIGHTS[2] * colour[2];
+            c = toneRange(shirtDistance(lum, shirtLum), s);
             break;
+          }
           case "w":
             c = knockout(colour, garment, dot) * alpha * choke;
             break;
@@ -405,15 +485,16 @@ export function buildPlanes(ps: PreparedSource, s: HalftoneSettings): Plane[] {
       }
     }
 
-    return { key: spec.key, label: spec.label, angle: spec.angle, cos, sin, cell, i0, j0, ni, nj, cov, rgb, ink: spec.ink, blend: spec.blend };
+    const photo = spec.photo ? { source: ps, place, curve } : null;
+    return { key: spec.key, label: spec.label, angle: spec.angle, cos, sin, cell, i0, j0, ni, nj, cov, photo, ink: spec.ink, blend: spec.blend };
   });
 }
 
 // ----- rendering -------------------------------------------------------------------------------
 
 /**
- * Walks one row of pixels through a plane: calls `hit(x)` for each inked pixel, with the cell
- * index (for its colour). x, y: the row's first pixel centre in inches; step: inches per pixel.
+ * Walks one row of pixels through a plane: calls `hit(x)` for each inked pixel.
+ * x, y: the row's first pixel centre in inches; step: inches per pixel.
  * `spread`: maps each dot's coverage to a bigger one (the preview's dot gain).
  */
 function walkRow(
@@ -423,7 +504,7 @@ function walkRow(
   yIn: number,
   step: number,
   count: number,
-  hit: (x: number, cellIndex: number) => void,
+  hit: (x: number) => void,
   spread?: Uint8Array
 ) {
   const thr = thresholds(shape);
@@ -442,7 +523,7 @@ function walkRow(
     const at = j * ni + i;
     const c = spread ? spread[cov[at]] : cov[at];
     if (c === 0) continue;
-    if (c === 255 || spotValue(shape, u - fi - 0.5, v - fj - 0.5) <= thr[c]) hit(x, at);
+    if (c === 255 || spotValue(shape, u - fi - 0.5, v - fj - 0.5) <= thr[c]) hit(x);
   }
 }
 
@@ -458,11 +539,12 @@ export interface Region {
 }
 
 /**
- * What the print looks like on the shirt (RGBA, opaque), for the preview. Also reports how much
- * of the image area gets ink. With `supersample` k > 1, each pixel is the average of k×k dots'
- * worth of pixels (the region's dpi is the shown resolution): how the print looks from a little
- * way off, without the moiré of a plain shrink. With `printed`, dots grow by the dot gain, as
- * they will on the shirt; without, they are the file's dots.
+ * The print for the preview: RGBA, transparent where the shirt shows (so it can be shown over
+ * the shirt's colour or a checkerboard; over the shirt it's exactly the printed shirt). Also
+ * reports how much of the image area gets ink. With `supersample` k > 1, each pixel is the
+ * average of k×k dots' worth of pixels (the region's dpi is the shown resolution): how the print
+ * looks from a little way off, without the moiré of a plain shrink. With `printed`, dots grow by
+ * the dot gain, as they will on the shirt; without, they are the file's dots.
  */
 export function renderComposite(
   planes: Plane[],
@@ -485,7 +567,8 @@ export function renderComposite(
   const shape = shapeIndex(s.shape);
   const row = new Float64Array(subWidth * 3);
   const inked = new Uint8Array(subWidth);
-  const sums = new Float64Array(width * 3);
+  const sums = new Float64Array(width * 4); // r, g, b of the inked sub-pixels, and how many
+  const colour = new Float64Array(3);
   const xIn = region.xIn + 0.5 * step;
   let imagePixels = 0;
   let inkedPixels = 0;
@@ -502,13 +585,19 @@ export function renderComposite(
       const yIn = region.yIn + (y * k + sub + 0.5) * step;
       if (yIn >= 0 && yIn <= s.heightIn) {
         for (const plane of planes) {
-          walkRow(plane, shape, xIn, yIn, step, subWidth, (x, at) => {
+          walkRow(plane, shape, xIn, yIn, step, subWidth, (x) => {
             const px = xIn + x * step;
             if (px < 0 || px > s.widthIn) return;
+            let r = plane.ink[0];
+            let g = plane.ink[1];
+            let b = plane.ink[2];
+            if (plane.photo) {
+              if (!samplePhoto(plane.photo, px, yIn, colour)) return;
+              r = colour[0];
+              g = colour[1];
+              b = colour[2];
+            }
             inked[x] = 1;
-            const r = plane.rgb ? plane.rgb[at * 3] : plane.ink[0];
-            const g = plane.rgb ? plane.rgb[at * 3 + 1] : plane.ink[1];
-            const b = plane.rgb ? plane.rgb[at * 3 + 2] : plane.ink[2];
             if (plane.blend === "cover") {
               row[x * 3] = r;
               row[x * 3 + 1] = g;
@@ -523,10 +612,13 @@ export function renderComposite(
       }
       const inImageRow = yIn >= place.y && yIn <= place.y + place.height;
       for (let x = 0; x < subWidth; x++) {
-        const o = Math.floor(x / k) * 3;
-        sums[o] += row[x * 3];
-        sums[o + 1] += row[x * 3 + 1];
-        sums[o + 2] += row[x * 3 + 2];
+        if (inked[x]) {
+          const o = Math.floor(x / k) * 4;
+          sums[o] += row[x * 3];
+          sums[o + 1] += row[x * 3 + 1];
+          sums[o + 2] += row[x * 3 + 2];
+          sums[o + 3]++;
+        }
         if (inImageRow) {
           const px = xIn + x * step;
           if (px >= place.x && px <= place.x + place.width) {
@@ -538,25 +630,40 @@ export function renderComposite(
     }
     const area = k * k;
     for (let x = 0; x < width; x++) {
+      const count = sums[x * 4 + 3];
+      if (count === 0) continue;
       const p = (y * width + x) * 4;
-      out[p] = sums[x * 3] / area;
-      out[p + 1] = sums[x * 3 + 1] / area;
-      out[p + 2] = sums[x * 3 + 2] / area;
-      out[p + 3] = 255;
+      out[p] = sums[x * 4] / count;
+      out[p + 1] = sums[x * 4 + 1] / count;
+      out[p + 2] = sums[x * 4 + 2] / count;
+      out[p + 3] = (count / area) * 255;
     }
   }
   return { data: out, inkCoverage: imagePixels ? inkedPixels / imagePixels : 0 };
 }
 
-/** One row of the DTF file: the dot's colour where there's ink, transparent elsewhere (hard edges). */
+const photoColour = new Float64Array(3);
+
+/**
+ * One row of the DTF file: where there's a dot, the photo's colour (full colour) or the ink's;
+ * transparent elsewhere. Hard edges, no half-transparent pixels.
+ */
 export function dtfRow(plane: Plane, s: HalftoneSettings, y: number, width: number, out: Uint8Array) {
   out.fill(0);
   const step = 1 / s.dpi;
-  walkRow(plane, shapeIndex(s.shape), 0.5 * step, (y + 0.5) * step, step, width, (x, at) => {
+  const yIn = (y + 0.5) * step;
+  walkRow(plane, shapeIndex(s.shape), 0.5 * step, yIn, step, width, (x) => {
     const p = x * 4;
-    out[p] = plane.rgb ? plane.rgb[at * 3] : plane.ink[0];
-    out[p + 1] = plane.rgb ? plane.rgb[at * 3 + 1] : plane.ink[1];
-    out[p + 2] = plane.rgb ? plane.rgb[at * 3 + 2] : plane.ink[2];
+    if (plane.photo) {
+      if (!samplePhoto(plane.photo, (x + 0.5) * step, yIn, photoColour)) return;
+      out[p] = Math.round(photoColour[0]);
+      out[p + 1] = Math.round(photoColour[1]);
+      out[p + 2] = Math.round(photoColour[2]);
+    } else {
+      out[p] = plane.ink[0];
+      out[p + 1] = plane.ink[1];
+      out[p + 2] = plane.ink[2];
+    }
     out[p + 3] = 255;
   });
 }

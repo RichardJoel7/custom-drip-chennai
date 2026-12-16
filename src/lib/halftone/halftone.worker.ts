@@ -17,10 +17,21 @@ import { outputPixels, type HalftoneSettings } from "./settings";
 
 export type ExportTarget = "dtf" | "films" | `film:${string}`;
 
+/**
+ * Part of the print, drawn for the viewer: `region` (inches) at `width` × `height` pixels, each
+ * averaged from `supersample`² finer ones. Transparent where the shirt shows.
+ */
+export interface RenderJob {
+  settings: HalftoneSettings;
+  region: { xIn: number; yIn: number; wIn: number; hIn: number };
+  width: number;
+  height: number;
+  supersample: number;
+}
+
 export type WorkerRequest =
   | { type: "source"; width: number; height: number; buffer: ArrayBuffer; name: string }
-  | { type: "preview"; id: number; settings: HalftoneSettings; maxPixels: number; displayWidth: number }
-  | { type: "zoom"; id: number; settings: HalftoneSettings; xIn: number; yIn: number; size: number }
+  | ({ type: "render"; id: number } & RenderJob)
   | { type: "export"; id: number; settings: HalftoneSettings; target: ExportTarget };
 
 export interface PlaneInfo {
@@ -29,9 +40,20 @@ export interface PlaneInfo {
   angle: number;
 }
 
+export interface RenderResult {
+  type: "render";
+  id: number;
+  width: number;
+  height: number;
+  /** RGBA pixels. */
+  buffer: ArrayBuffer;
+  /** How much of the image area in the region gets ink, 0…1. */
+  inkCoverage: number;
+  planes: PlaneInfo[];
+}
+
 export type WorkerResponse =
-  | { type: "preview"; id: number; width: number; height: number; dpi: number; buffer: ArrayBuffer; inkCoverage: number; planes: PlaneInfo[] }
-  | { type: "zoom"; id: number; width: number; height: number; dpi: number; buffer: ArrayBuffer }
+  | RenderResult
   | { type: "progress"; id: number; fraction: number; label: string }
   | { type: "file"; id: number; blob: Blob; name: string }
   | { type: "error"; id: number; message: string };
@@ -111,30 +133,20 @@ async function handle(message: WorkerRequest) {
     return;
   }
 
-  if (message.type === "preview") {
+  if (message.type === "render") {
     const s = message.settings;
     const planes = planesFor(s);
-    // drawn at the size it's shown, each pixel averaged from up to 4×4 finer ones (no moiré)
-    const shownDpi = Math.min(Math.max(300, message.displayWidth), 2400) / s.widthIn;
-    const finest = Math.sqrt(message.maxPixels / (s.widthIn * s.heightIn));
-    const k = Math.max(1, Math.min(4, Math.floor(finest / shownDpi)));
-    const width = Math.round(s.widthIn * shownDpi);
-    const height = Math.round(s.heightIn * shownDpi);
-    const region = { xIn: 0, yIn: 0, width, height, dpi: shownDpi };
-    const { data, inkCoverage } = renderComposite(planes, s, region, placementFor(source!, s), { supersample: k, printed: true });
-    const dpi = Math.round(shownDpi * k);
-    scope.postMessage({ type: "preview", id: message.id, width, height, dpi, buffer: data.buffer, inkCoverage, planes: info(planes) }, [data.buffer]);
-    return;
-  }
-
-  if (message.type === "zoom") {
-    const s = message.settings;
-    const planes = planesFor(s);
-    const span = message.size / s.dpi;
-    const xIn = Math.min(Math.max(0, message.xIn - span / 2), Math.max(0, s.widthIn - span));
-    const yIn = Math.min(Math.max(0, message.yIn - span / 2), Math.max(0, s.heightIn - span));
-    const { data } = renderComposite(planes, s, { xIn, yIn, width: message.size, height: message.size, dpi: s.dpi }, placementFor(source!, s));
-    scope.postMessage({ type: "zoom", id: message.id, width: message.size, height: message.size, dpi: s.dpi, buffer: data.buffer }, [data.buffer]);
+    const width = Math.max(1, Math.round(message.width));
+    const height = Math.max(1, Math.round(message.height));
+    if (width * height > 24_000_000) throw new Error("That view is too big to draw.");
+    const { xIn, yIn, wIn } = message.region;
+    const supersample = Math.max(1, Math.min(4, Math.floor(message.supersample)));
+    // the viewer shows the print as it comes out: dots grown by the dot gain
+    const { data, inkCoverage } = renderComposite(planes, s, { xIn, yIn, width, height, dpi: width / wIn }, placementFor(source!, s), {
+      supersample,
+      printed: true,
+    });
+    scope.postMessage({ type: "render", id: message.id, width, height, buffer: data.buffer, inkCoverage, planes: info(planes) }, [data.buffer]);
     return;
   }
 
