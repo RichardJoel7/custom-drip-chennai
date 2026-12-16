@@ -20,7 +20,12 @@ export default async function PrintQueuePage() {
 
   return (
     <div>
-      <h1 className="font-display text-3xl tracking-wide">PRINT QUEUE</h1>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h1 className="font-display text-3xl tracking-wide">PRINT QUEUE</h1>
+        <Link href="/admin/halftone" className="text-sm font-semibold underline underline-offset-4">
+          🔳 Halftone Studio →
+        </Link>
+      </div>
       <p className="mt-1 text-sm text-muted-foreground">
         Orders with confirmed payment — print and pack them, then mark them Packed (they leave this list) or enter shipping details to notify the customer.
       </p>
